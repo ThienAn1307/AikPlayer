@@ -437,7 +437,7 @@ class AikHQ extends AudioWorkletProcessor {
     this.st = { playing: false, rate: 1, stretch: true, a: -1, b: -1 };
     this.seekId = 0; this.n = 0;
     this.port.onmessage = ({ data: d }) => {
-      if (d.t === 'load') this.w.setData(d.chans.map(b => new Float32Array(b)), d.len);
+      if (d.t === 'load') { this.w.setData(d.chans.map(b => new Float32Array(b)), d.len); this.seekId = d.id; }
       else if (d.t === 'set') Object.assign(this.st, d.st);
       else if (d.t === 'seek') { this.w.seek(d.sec * sampleRate); this.seekId = d.id; }
       else if (d.t === 'dispose') this.dead = true;
@@ -960,7 +960,7 @@ const engine = {
         if (d.t === 'pos') this.position = Math.min(this.duration, d.sec); else this.finish();
       };
       const bufs = chans.map(c => c.buffer);
-      this.post({ t: 'load', chans: bufs, len: ab.length }, bufs);
+      this.post({ t: 'load', chans: bufs, len: ab.length, id: this.seekId }, bufs);
       this.node.connect(this.analyser);
     } else {
       this.wsola = new Wsola(this.ctx.sampleRate, nch);
@@ -1162,8 +1162,8 @@ function unload() {
 function setPlaylist(files, append) {
   // "._tên.mp3" là file phụ do macOS tạo khi chép qua USB/zip, không phải nhạc
   const items = files.filter(f => MEDIA_RE.test(f.name) && !f.name.startsWith('.')).map(f => {
-    const path = f.aikPath || f.webkitRelativePath || f.name;
-    return { name: f.name, path, dir: path.split('/').slice(-2, -1)[0] || '', file: f, dur: undefined };
+    const path = (f.aikPath || f.webkitRelativePath || f.name).normalize();   // macOS có thể trả tên dạng dấu tách rời
+    return { name: f.name.normalize(), path, dir: path.split('/').slice(-2, -1)[0] || '', file: f, dur: undefined };
   }).sort((a, b) => collator.compare(a.path, b.path));
   if (!items.length) { osd('Không có file nhạc hay video nào trong ' + files.length + ' file đã chọn', 3500); return; }
   if (append && playlist.length) {

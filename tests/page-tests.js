@@ -62,6 +62,7 @@ globalThis.runPageTests = async only => {
     },
     'Mở nhiều file: nạp sẵn bài đầu, chưa phát': async () => { setPlaylist([wav('1.wav', 2), wav('2.wav', 2)]); await until(() => !loading && player.mode === 'engine'); await sleep(200); return player.paused && player.duration > 1.9 && current === 0 || state(); },
     'Mở đúng một file: phát luôn': async () => { setPlaylist([wav('1.wav', 3)]); return await loud() || state(); },
+    'Tua rồi đổi bài: đồng hồ bài mới vẫn chạy': async () => { await open([wav('1.wav', 3), wav('2.wav', 3)]); player.currentTime = 1; playIndex(1); return await until(() => current === 1 && player.currentTime > 0.3) || state(); },
     'Chế độ dừng: hết bài không nhảy bài': async () => { setMode('stop'); await open([wav('1.wav', 1), wav('2.wav', 3)]); await sleep(1800); return current === 0 && player.paused || state(); },
     'Chế độ cả danh sách: tự sang bài sau': async () => { setMode('all'); await open([wav('1.wav', 1), wav('2.wav', 3)]); return await until(() => current === 1 && !player.paused && player.currentTime > 0.1) || state(); },
     'Chế độ lặp một bài': async () => { setMode('one'); await open([wav('1.wav', 1), wav('2.wav', 3)]); await sleep(1700); return current === 0 && !player.paused || state(); },

@@ -62,7 +62,7 @@ final class FakeDrag: NSObject, NSDraggingInfo {
 }
 
 @MainActor func runAll() async {
-    let state = "return JSON.stringify({ n: playlist.length, cur: current, mode: player.mode, t: player.currentTime, ctx: engine.ctx && engine.ctx.state, name: $('trackName').textContent, osd: $('osd').textContent })"
+    let state = "return JSON.stringify({ n: playlist.length, dirs: playlist.map(x => x.dir + '|' + x.dir.length), cur: current, mode: player.mode, t: player.currentTime, ctx: engine.ctx && engine.ctx.state, name: $('trackName').textContent, osd: $('osd').textContent })"
     report("Trang tải xong", await until("document.readyState === 'complete' && typeof playIndex === 'function'"))
 
     let wma = fixtures.appendingPathComponent("wma-doi-duoi.mp3"), mp3 = fixtures.appendingPathComponent("that.mp3")
