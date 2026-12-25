@@ -81,7 +81,7 @@ for (const name of pageNames) jobs.push({ name, run: async c => {
   const r = await c.ev(`runPageTests(${JSON.stringify('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$')})`);
   return r[0].ok || r[0].info;
 } });
-for (const [name, fn] of Object.entries(cases)) jobs.push({ name, run: c => fn(c, { mp3, wma, folder, tmp, sleep, same }) });
+for (const [name, fn] of Object.entries(cases)) jobs.push({ name, run: c => fn(c, { mp3, wma, video: path.join(fx, 'video.mp4'), folder, tmp, sleep, same }) });
 const todo = jobs.filter(j => new RegExp(only).test(j.name)), results = [];
 const watchdog = setTimeout(() => { console.log('FAIL quá 150 giây'); process.exit(1); }, 150000);
 await Promise.all(Array.from({ length: Math.min(4, todo.length) }, async () => {
@@ -99,4 +99,5 @@ clearTimeout(watchdog);
 console.log(`${results.filter(Boolean).length} pass, ${results.filter(x => !x).length} fail`);
 await sleep(500);
 try { rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows còn giữ file, để hệ thống dọn */ }
+if (results.length < (only ? 1 : 60)) { console.log('FAIL chỉ chạy được ' + results.length + ' test'); process.exit(1); }
 process.exit(results.every(Boolean) ? 0 : 1);

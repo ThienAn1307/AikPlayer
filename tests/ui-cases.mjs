@@ -1,4 +1,6 @@
 // Test thao tác thật (chuột, phím, kéo thả) và bố cục. Trả về true là đạt, khác true là thông tin lỗi.
+import { copyFileSync, rmSync } from 'node:fs';
+
 const st = `({ mode: player.mode, t: +player.currentTime.toFixed(2), cur: current, n: playlist.length, paused: player.paused })`;
 const SIZES = [[1440, 900], [1100, 652], [800, 600], [480, 320]];
 // Phần tử nằm trọn trong cửa sổ và không bị thứ khác che
@@ -63,8 +65,17 @@ export const cases = {
   'Cmd+C, Cmd+L không kích hoạt phím tắt': async (c, h) => { await c.key('c', 'KeyC', 4); await c.key('l', 'KeyL', 4); return h.same(await c.ev(`[rate, $('plpanel').classList.contains('open')]`), [1, true]); },
   'Telex: phím [ gõ ra ơ vẫn đặt điểm A': async (c, h) => { await c.play([h.mp3]); await c.key('ơ', 'BracketLeft'); return await c.ev('pointA !== null'); },
   'Phím tắt chữ cái không lọt ra ngoài (tránh tiếng bíp trên macOS)': async c => c.ev(`['l', 'p', 'c', 'z', 'm'].every(k => !window.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true })))`),
+  'Bấm nhanh nút xóa trong Playlist không làm phát bài': async (c, h) => {
+    await c.files([h.mp3]); await c.until('playlist.length === 1 && !loading');
+    await c.ev(`setPlaylist([1, 2, 3, 4, 5, 6].map(i => new File([playlist[0].file], i + '.mp3')))`); await c.until('playlist.length === 6 && !loading');
+    await c.click('.pl-item:nth-child(3) .del', 2); await h.sleep(500); return h.same(await c.ev('[playlist.length, player.paused, current]'), [4, true, 0]);
+  },
+  'Video đã bị xóa báo đúng lý do': async (c, h) => {
+    const f = h.tmp + '/xoa.mp4'; copyFileSync(h.video, f); await c.files([h.mp3, f]); await c.until('playlist.length === 2 && !loading'); rmSync(f);
+    await c.ev('playIndex(playlist.findIndex(x => x.name === "xoa.mp4"))'); return await c.until(`/không đọc được/.test($('trackName').textContent)`, 3000) || c.ev(`$('trackName').textContent`);
+  },
   'Kéo thanh tua': async (c, h) => {
-    await c.play([h.mp3]); const [, y, x, w] = await c.at('#seekwrap');
+    await c.play([h.mp3]); await c.ev('player.pause()'); const [, y, x, w] = await c.at('#seekwrap');
     await c.mouse('mousePressed', x + w * 0.1, y); await c.mouse('mouseMoved', x + w * 0.4, y); await c.mouse('mouseMoved', x + w * 0.6, y); await c.mouse('mouseReleased', x + w * 0.6, y);
     const p = await c.ev('player.currentTime / player.duration'); return Math.abs(p - 0.6) < 0.08 || p;
   },

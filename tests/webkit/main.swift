@@ -78,6 +78,9 @@ final class FakeDrag: NSObject, NSDraggingInfo {
     delegate.application(NSApp, open: [lesson])
     report("Mở thư mục có thư mục con", await until("playlist.length === 2 && playlist[0].dir === 'LỚP 6.45' && playlist[1].dir === 'LỚP 6.123' && !loading && player.paused"), await js(state) ?? "")
 
+    delegate.application(NSApp, open: [lesson.appendingPathComponent("LỚP 6.123"), lesson.appendingPathComponent("LỚP 6.45"), mp3])
+    report("Mở nhiều thư mục kèm file lẻ cùng lúc", await until("playlist.length === 3 && !loading"), await js(state) ?? "")
+
     let bounds = delegate.webView.bounds
     await drop([mp3], at: NSPoint(x: bounds.width * 0.3, y: bounds.height * 0.5))
     report("Kéo thả file từ Finder", await until("playlist.length === 1 && player.mode === 'engine' && player.currentTime > 0.1"), await js(state) ?? "")
@@ -109,7 +112,7 @@ final class FakeDrag: NSObject, NSDraggingInfo {
     let results = await js("return JSON.stringify(await runPageTests())") as? String ?? "[]"
     let list = (try? JSONSerialization.jsonObject(with: Data(results.utf8))) as? [[String: Any]] ?? []
     for test in list { report(test["name"] as? String ?? "?", test["ok"] as? Bool ?? false, test["info"] ?? "") }
-    report("Đã chạy đủ test trong trang", list.count >= 20, results.prefix(300))
+    report("Đã chạy đủ test trong trang", list.count >= 38, results.prefix(300))
     print("\(failed) fail")
     exit(failed == 0 ? 0 : 1)
 }

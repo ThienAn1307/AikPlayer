@@ -81,8 +81,10 @@ jobs:
         run: |
           open -a /Applications/AikPlayer.app tests/fixtures/wma-doi-duoi.mp3
           sleep 6
-          pgrep -x AikPlayer
           screencapture -x anh-app.png
+          # Tên cửa sổ là tên bài; mở lỗi thì bắt đầu bằng "Lỗi:"
+          osascript -e 'tell application "System Events" to get name of window 1 of process "AikPlayer"' | tee ten.txt
+          grep -q '^wma-doi-duoi.mp3' ten.txt
           sleep 4
           pgrep -x AikPlayer
       - uses: actions/upload-artifact@v7
