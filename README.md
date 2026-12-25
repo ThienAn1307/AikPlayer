@@ -82,10 +82,12 @@ thấp càng sạch):
 
 | Tốc độ | Hiện tại | Bản trước (WSOLA) |
 |---|---|---|
-| 0.7× | **1,2 dB** | 5,1 dB |
-| 0.5× | **3,8 dB** | 12,9 dB |
+| 0.7× | **0,1 dB** | 5,1 dB |
+| 0.5× | **1,4 dB** | 12,9 dB |
 
-Phụ âm bật ở cả hai tốc độ vẫn sắc bằng bản gốc. Ở đúng 1.0× dữ liệu được chép thẳng, không biến đổi.
+Đây là số đo trên giọng tổng hợp; với bài thật hãy tin tai mình. Phụ âm bật ở cả hai tốc độ vẫn sắc bằng
+bản gốc. Khi lặp A-B, file nhạc dừng đúng tại B và nhỏ dần trong 6 ms cuối để không có tiếng "tách";
+video thì có thể lọt thêm một đoạn rất ngắn sau B. Ở đúng 1.0× dữ liệu được chép thẳng, không biến đổi.
 
 Nhờ đó bạn cứ để **Giữ cao độ BẬT** ở mọi tốc độ: giọng đọc vẫn đúng cao độ gốc.
 

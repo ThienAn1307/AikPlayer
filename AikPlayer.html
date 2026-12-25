@@ -251,16 +251,16 @@ const VIDEO_RE = /\.(wmv|3gp|3g2|mpe?g|flv|mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
 
 /* ==========================================================================
    TimeStretch — phát chậm/nhanh mà giữ nguyên cao độ.
-   Phân tích phổ từng khung 46 ms chồng nhau 75%, giữ pha liền mạch quanh từng họa âm nên giọng không rè.
+   Phân tích phổ từng khung 46 ms chồng nhau 7/8, giữ pha liền mạch quanh từng họa âm nên giọng không rè.
    Phụ âm bật (t, k, p...) được chép đúng tốc độ gốc cho sắc; phần giãn dồn vào nguyên âm và khoảng lặng.
-   So với bản chậm chuẩn tính được của giọng tổng hợp, tiếng lọt giữa các họa âm ở 0.7x giảm từ 5 dB còn khoảng 1 dB
+   So với bản chậm chuẩn tính được của giọng tổng hợp, tiếng lọt giữa các họa âm ở 0.5x giảm từ 13 dB còn chưa tới 2 dB
    so với cách cắt ghép sóng (WSOLA) dùng trước đây. Ở đúng 1.0x dữ liệu được chép thẳng, không biến đổi.
    ========================================================================== */
 class TimeStretch {
   constructor(sampleRate, channels, opt) {
     this.nch = channels;
     this.N = 1 << Math.round(Math.log2(sampleRate * 0.045));
-    this.hop = this.N >> 2;
+    this.hop = this.N >> 3;
     this.keep = !opt || opt.keep !== false;
     const N = this.N, arr = n => new Float64Array(n);
     this.win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
@@ -270,6 +270,9 @@ class TimeStretch {
     for (let i = 1; i < N; i++) this.rev[i] = (this.rev[i >> 1] >> 1) | (i & 1 ? N >> 1 : 0);
     this.X = [arr(N), arr(N)]; this.Q = [arr(N), arr(N)]; this.Y = [arr(N), arr(N)];   // khung này / khung trước nó một hop / khung đã ra loa
     this.T = [arr(N), arr(N)]; this.mag = arr(N / 2 + 1); this.peaks = new Uint16Array(N / 2);
+    // Tổng các cửa sổ chồng lên nhau ngay sau khi tua, để dựng tail thẳng từ bản gốc
+    this.gain = 1 / (N * 3); this.head = arr(N);     // 3 = tổng bình phương cửa sổ khi chồng 7/8
+    for (let i = 0; i < N; i++) for (let k = i; k < N; k += this.hop) this.head[i] += this.win[k] * this.win[k] / 3;
     this.data = []; this.len = 0; this.end = 0; this.drift = 0;
     this.tail = []; this.q = []; this.last = []; this.res = [];
     this.fadeLen = Math.round(sampleRate * 0.006); this.fade = 0; this.jump = false; this.quietNow = true;
@@ -313,37 +316,44 @@ class TimeStretch {
   }
   // Hai kênh đi chung một phép FFT: trái là phần thực, phải là phần ảo
   spectrum(p, out) {
-    const [l, r = l] = this.data, [re, im] = out, { N, win } = this, stop = Math.min(N, Math.max(0, this.limit - p));
-    re.fill(0); im.fill(0);
-    for (let i = 0; i < stop; i++) { re[i] = (l[p + i] || 0) * win[i]; im[i] = (r[p + i] || 0) * win[i]; }
+    this.load(p, out, this.win);
     this.fft(out, -1);
+  }
+  // Đang lặp thì chỉ lấy tới B, nhỏ dần trong 6 ms cuối: cắt cụt ở B sẽ thành tiếng "tách" mỗi vòng
+  load(p, [re, im], w) {
+    const [l, r = l] = this.data, { N, limit, fadeLen } = this, stop = Math.min(N, Math.max(0, limit - p));
+    re.fill(0); im.fill(0);
+    for (let i = 0; i < stop; i++) {
+      const g = w[i] * Math.min(1, (limit - p - i) / fadeLen);
+      re[i] = (l[p + i] || 0) * g; im[i] = (r[p + i] || 0) * g;
+    }
   }
 
   // Có tiếng bật (năng lượng tăng vọt) trong khoảng [from, from + n) không?
   onset(from, n) {
-    const x = this.data[0], y = this.data[1] || x, B = this.hop >> 2;
+    const x = this.data[0], y = this.data[1] || x, B = this.hop >> 1, stop = Math.min(from + n, this.limit - B);
     let avg = 0;
-    for (let at = from - 8 * B, k = 0; at < from + n; at += B, k++) {
+    for (let at = from - 8 * B, k = 0; at < stop; at += B, k++) {
       let e = 1e-7 * B;
       for (let i = Math.max(1, at); i < at + B; i++) { const d = (x[i] || 0) - (x[i - 1] || 0) + (y[i] || 0) - (y[i - 1] || 0); e += d * d; }
-      if (k >= 8 && e > 6 * avg && e > 1e-5 * B) return true;
+      if (k >= 8 && e > 12 * avg && e > 1e-5 * B) return true;
       avg = k ? avg + (e - avg) / Math.min(8, k + 1) : e;
     }
     return false;
   }
 
-  // Cộng thêm một khung bắt đầu ở mẫu gốc p vào tail; locked: giữ nguyên pha gốc
-  addFrame(p, locked) {
-    const { N, X, Q, Y, T, mag, peaks, win } = this, half = N / 2, m = N - 1;
+  // Cộng thêm một khung bắt đầu ở mẫu gốc p vào tail. hit: sắp có tiếng bật, họa âm nào thuộc về tiếng bật
+  // thì trở về pha gốc cho sắc, họa âm đang ngân thì nối tiếp pha cũ để không bị hụt.
+  addFrame(p, hit) {
+    const { N, X, Q, Y, T, mag, peaks, win, gain } = this, half = N / 2, m = N - 1;
     this.spectrum(p, X);
     const [xr, xi] = X, [yr, yi] = Y, [tr, ti] = T;
     let np = 0;
-    if (!locked) {
-      this.spectrum(p - this.hop, Q);
-      for (let b = 0; b <= half; b++) { const c = (N - b) & m; mag[b] = xr[b] * xr[b] + xi[b] * xi[b] + xr[c] * xr[c] + xi[c] * xi[c]; }
-      for (let b = 2; b < half - 2; b++)
-        if (mag[b] > mag[b - 1] && mag[b] >= mag[b + 1] && mag[b] > mag[b - 2] && mag[b] >= mag[b + 2]) peaks[np++] = b;
-    }
+    this.spectrum(p - this.hop, Q);
+    if (hit) this.spectrum(p + half, T);
+    for (let b = 0; b <= half; b++) { const c = (N - b) & m; mag[b] = xr[b] * xr[b] + xi[b] * xi[b] + xr[c] * xr[c] + xi[c] * xi[c]; }
+    for (let b = 2; b < half - 2; b++)
+      if (mag[b] > mag[b - 1] && mag[b] >= mag[b + 1] && mag[b] > mag[b - 2] && mag[b] >= mag[b + 2]) peaks[np++] = b;
     let j = -1, c = 1, s = 0;
     for (let b = 0; b <= half; b++) {
       const n = (N - b) & m;
@@ -355,7 +365,8 @@ class TimeStretch {
           const a = peaks[j], d = N - a, [qr, qi] = Q;
           const u = yr[a] * qr[a] + yi[a] * qi[a] + yr[d] * qr[d] + yi[d] * qi[d];
           const v = yi[a] * qr[a] - yr[a] * qi[a] - yi[d] * qr[d] + yr[d] * qi[d], h = Math.sqrt(u * u + v * v);
-          c = h > 1e-20 ? u / h : 1; s = h > 1e-20 ? v / h : 0;
+          const fresh = hit && tr[a] * tr[a] + ti[a] * ti[a] + tr[d] * tr[d] + ti[d] * ti[d] > 4 * mag[a];
+          c = h > 1e-20 && !fresh ? u / h : 1; s = h > 1e-20 && !fresh ? v / h : 0;
         }
       }
       const real = b === 0 || b === half, C = real ? 1 : c, D = real ? 0 : s;
@@ -365,8 +376,7 @@ class TimeStretch {
     }
     tr.set(yr); ti.set(yi);
     this.fft(T, 1);
-    const g = 1 / (N * 1.5);                         // tổng bình phương cửa sổ khi chồng 75%
-    for (let ch = 0; ch < this.nch; ch++) { const o = this.tail[ch], t = T[ch]; for (let i = 0; i < N; i++) o[i] += t[i] * win[i] * g; }
+    for (let ch = 0; ch < this.nch; ch++) { const o = this.tail[ch], t = T[ch]; for (let i = 0; i < N; i++) o[i] += t[i] * win[i] * gain; }
   }
   // Lấy ra hop mẫu đã đủ khung
   shift(out) {
@@ -379,13 +389,13 @@ class TimeStretch {
     let p = Math.round(this.pos - (1 - rate) * N / 2 + this.drift);       // tâm khung khớp với thời điểm nó ra loa
     if (!this.primed) {                            // vừa tua/đổi chế độ: dựng sẵn các khung trước đó đúng như bản gốc
       this.drift = this.hold = 0; this.locked = false; p = Math.round(this.pos);
-      for (const t of this.tail) t.fill(0);
-      for (let k = 3; k > 0; k--) { this.addFrame(p - k * hop, true); this.shift(null); }
-            this.addFrame(p, true);
+      this.load(p, this.T, this.head);             // một phép FFT thay vì cả chục, để kịp thời gian thực ở mỗi vòng lặp
+      this.tail.forEach((t, c) => t.set(this.T[c]));
+      this.spectrum(p, this.Y);
     } else {
       const hit = this.keep && rate < 1 && this.drift < N / 4 && this.onset(this.prev + N - hop, hop * 2);
-      if (hit) this.hold = 4;                      // tiếng bật đi hết khung rồi mới giãn tiếp
-      if (this.hold > 0) { this.hold--; p = this.prev + hop; this.addFrame(p, hit && this.hold === 3 && !this.locked); this.locked = true; }
+      if (hit) this.hold = 6;                      // tiếng bật đi qua giữa khung rồi mới giãn tiếp
+      if (this.hold > 0) { this.hold--; p = this.prev + hop; this.addFrame(p, hit && !this.locked); this.locked = true; }
       else { this.locked = false; p = Math.max(p, this.prev + Math.round(hop * rate * 0.5)); this.addFrame(p, false); }
       // Phần đã chép nhanh hơn được trả dần ở các khung sau
       this.drift = p - (this.pos - (1 - rate) * N / 2);
@@ -401,7 +411,11 @@ class TimeStretch {
     const n = this.nch, hop = this.hop;
     if (this.pos >= this.end) return false;
     const kind = rate === 1 ? 'copy' : stretch ? 'stretch' : 'resample';
-    if (kind !== this.kind) { this.kind = kind; this.primed = false; this.jump = true; }
+    if (kind !== this.kind) {
+      // Phụ âm được chép nhanh nên tiếng đang ra loa đi trước pos một chút: nối tiếp từ đúng chỗ đó
+      if (this.kind === 'stretch' && this.primed) this.pos = Math.max(0, Math.min(this.end, this.pos + this.drift));
+      this.kind = kind; this.primed = false; this.jump = true;
+    }
     this.qRead = 0; this.qLen = hop; this.qRate = rate;
 
     if (kind === 'copy') {                         // chép thẳng, không biến đổi gì
@@ -944,6 +958,8 @@ const engine = {
     if (!AC) return false;
     try {
       this.ctx = new AC();
+      // Card âm thanh 96/192 kHz: bài học không có gì trên 24 kHz, xử lý ở 48 kHz cho nhẹ rồi để hệ thống nâng lên
+      if (this.ctx.sampleRate > 50000) { this.ctx.close(); this.ctx = new AC({ sampleRate: 48000 }); }
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.82;

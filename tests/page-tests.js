@@ -50,6 +50,34 @@ globalThis.runPageTests = async only => {
       }
       return !bad.length || bad;
     },
+    'Lặp A-B khi phát chậm: cuối vòng không có tiếng tách': () => {
+      const bad = [];
+      for (const rate of [0.8, 0.7, 0.5]) for (const b of [30011, 31234, 33333, 35001]) {
+        const { out, run } = synth(sine(SR * 2, 150), { rate, a: 9000, b }, SR * 2); run(0, SR * 2);
+        if (step(out) > 0.03) bad.push([rate, b, step(out)]);      // bước tự nhiên của tiếng này là 0,011
+      }
+      return !bad.length || bad;
+    },
+    'Lặp A-B khi phát chậm: từ đứng sau B không làm hụt cuối đoạn': () => {
+      const bad = [], B = 40000;
+      for (const rate of [0.8, 0.7, 0.5]) {
+        const d = sine(SR * 2, 440); d.fill(0, B); for (let i = 0; i < 900; i++) d[B + 441 + i] = 0.9 * Math.sin(i * i);
+        const { out, run } = synth(d, { rate, a: 10000, b: B }, SR * 2);
+        run(0, SR * 2);                                            // vòng đầu bắt đầu từ 0, nên cuối vòng là B / rate
+        const at = Math.floor(B / rate), m = max(out.subarray(at - 700, at - 500)); if (m < 0.2) bad.push([rate, m]);
+      }
+      return !bad.length || bad;
+    },
+    'Phát chậm: phụ âm bật không làm hụt nguyên âm đang ngân': () => {
+      const bad = [];
+      for (const rate of [0.8, 0.7, 0.5]) {
+        const d = sine(SR * 3, 220); for (let i = 0; i < 300; i++) d[SR + i] += 0.45 * Math.sin(i * i) * Math.exp(-i / 60);
+        const { out, run } = synth(d, { rate }, SR * 3); run(0, SR * 3);
+        let low = 9; for (let i = 20000; i < Math.min(SR * 3, SR * 2 / rate) - 500; i += 200) low = Math.min(low, max(out.subarray(i, i + 220)));
+        if (low < 0.35) bad.push([rate, low]);
+      }
+      return !bad.length || bad;
+    },
     'Lặp, tua, dừng, đổi tốc độ không có tiếng tách': () => {
       const { w, s, out, run } = synth(sine(SR * 4, 200), { a: 1000, b: 13117 }, SR * 2);
       run(0, 30000); s.b = -1; run(30000, 40000); w.seek(70011); run(40000, 50000); s.playing = false; run(50000, 55000);
@@ -61,7 +89,7 @@ globalThis.runPageTests = async only => {
       const level = (x, at, f) => { let c = 0, s = 0; for (let i = 0; i < 4096; i++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 4096), a = 2 * Math.PI * f * i / SR; c += x[at + i] * w * Math.cos(a); s += x[at + i] * w * Math.sin(a); } return 10 * Math.log10(c * c + s * s + 1e-6); };
       const noise = (x, rate) => { let sum = 0, n = 0; for (let at = SR / 2; at < SR * 2.5; at += 6000) for (let h = 3; h < 12; h++) { const f = F((at + 2048) / SR * rate); sum += level(x, at, (h + 0.5) * f) - level(x, at, h * f); n++; } return sum / n; };
       const out = [0.8, 0.7, 0.5].map(rate => { const y = synth(voice(SR * 3, 1), { rate }, SR * 3); y.run(0, SR * 3); return noise(y.out, rate) - noise(voice(SR * 3, rate), rate); });
-      return out.every(x => x < 8) || out;               // cách cắt ghép sóng (WSOLA) trước đây: 23-39 dB
+      return out.every(x => x < 6) || out;
     },
     'Phát chậm vẫn rõ phụ âm bật': () => {
       const d = new Float32Array(SR * 3); for (let k = 0; k < 5; k++) for (let i = 0; i < 900; i++) d[SR * (0.3 + k * 0.5) + i | 0] = 0.6 * Math.sin(i * i) * Math.exp(-i / 180);
