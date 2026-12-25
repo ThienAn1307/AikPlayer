@@ -68,6 +68,32 @@ globalThis.runPageTests = async only => {
       }
       return !bad.length || bad;
     },
+    'Chuyển từ chậm về 1.0× sát B: không lọt tiếng sau B': () => {
+      const bad = [], B = 30000, d = new Float32Array(SR * 2);
+      for (let i = 0; i < 900; i++) d[B - 1300 + i] = 0.1 * Math.sin(i * i) * Math.exp(-i / 200);
+      d.fill(0.8, B);                                              // phụ âm ngay trước B, sau B là tiếng lớn
+      for (let k = 0; k < 40; k++) {
+        const { s, out, run } = synth(d, { rate: 0.5, a: 10000, b: B }, 80000), at = Math.floor((B * 2 - 9000) / 128 + k * 1.7) * 128;
+        run(0, at); s.rate = 1; run(at, 80000);
+        if (max(out) > 0.2) bad.push([k, max(out)]);
+      }
+      return !bad.length || bad;
+    },
+    'Phát chậm: phụ âm sau khoảng lặng vẫn bật rõ': () => {
+      const bad = [], n = SR * 4;                                  // im có tiếng ù và xì nhẹ, rồi phụ âm + nguyên âm vào cùng lúc
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 1073741823.5 - 1;
+      const d = Float32Array.from({ length: n }, (_, i) => 0.004 * rnd() + 0.004 * Math.sin(i * 0.031)), on = [];
+      for (let k = 0; k < 9; k++) {
+        const c = Math.round(SR * (0.3 + k * 0.4)); on.push(c);
+        for (let i = 0; i < 7000; i++) { const e = Math.min(1, i / 60) * Math.exp(-i / 2500); let v = 0; for (let h = 1; h < 20; h++) v += Math.sin(i * 0.02 * h * (1 + k / 9) + h * k) / h; d[c + i] += e * (0.12 * v + 0.25 * rnd() * Math.exp(-i / 300)); }
+      }
+      const rise = (x, c, r) => { let best = -99; for (let at = c - r; at < c + r; at += 32) { let p = 1e-6, q = 1e-6; for (let i = 0; i < 220; i++) { p += x[at - 220 + i] ** 2; q += x[at + i] ** 2; } best = Math.max(best, 10 * Math.log10(q / p)); } return best; };
+      for (const rate of [0.7, 0.5]) {
+        const { out, run } = synth(d, { rate }, Math.floor(n / rate)); run(0, out.length);
+        on.forEach((c, k) => { const loss = rise(d, c, 1500) - rise(out, Math.round(c / rate), 2200); if (loss > 4) bad.push([rate, k, Math.round(loss)]); });
+      }
+      return !bad.length || bad;
+    },
     'Phát chậm: phụ âm bật không làm hụt nguyên âm đang ngân': () => {
       const bad = [];
       for (const rate of [0.8, 0.7, 0.5]) {

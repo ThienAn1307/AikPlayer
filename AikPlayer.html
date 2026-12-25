@@ -354,7 +354,13 @@ class TimeStretch {
     for (let b = 0; b <= half; b++) { const c = (N - b) & m; mag[b] = xr[b] * xr[b] + xi[b] * xi[b] + xr[c] * xr[c] + xi[c] * xi[c]; }
     for (let b = 2; b < half - 2; b++)
       if (mag[b] > mag[b - 1] && mag[b] >= mag[b + 1] && mag[b] > mag[b - 2] && mag[b] >= mag[b + 2]) peaks[np++] = b;
-    let j = -1, c = 1, s = 0;
+    let j = -1, c = 1, s = 0, all = false;
+    if (hit) {                                     // trước tiếng bật gần như im: không có gì để nối, về pha gốc hết cho sắc
+      let next = 0, now = 0;
+      for (let b = 0; b < N; b++) next += tr[b] * tr[b] + ti[b] * ti[b];
+      for (let b = 0; b <= half; b++) now += mag[b];
+      all = next > 10 * now;
+    }
     for (let b = 0; b <= half; b++) {
       const n = (N - b) & m;
       if (np) {                                    // mỗi họa âm xoay cả vùng quanh đỉnh của nó cùng một góc
@@ -365,7 +371,7 @@ class TimeStretch {
           const a = peaks[j], d = N - a, [qr, qi] = Q;
           const u = yr[a] * qr[a] + yi[a] * qi[a] + yr[d] * qr[d] + yi[d] * qi[d];
           const v = yi[a] * qr[a] - yr[a] * qi[a] - yi[d] * qr[d] + yr[d] * qi[d], h = Math.sqrt(u * u + v * v);
-          const fresh = hit && tr[a] * tr[a] + ti[a] * ti[a] + tr[d] * tr[d] + ti[d] * ti[d] > 4 * mag[a];
+          const fresh = all || hit && tr[a] * tr[a] + ti[a] * ti[a] + tr[d] * tr[d] + ti[d] * ti[d] > 4 * mag[a];
           c = h > 1e-20 && !fresh ? u / h : 1; s = h > 1e-20 && !fresh ? v / h : 0;
         }
       }
@@ -476,6 +482,10 @@ class TimeStretch {
         this.seek(st.a); stuck = true; continue;
       }
       stuck = false;
+      if (st.b > 0) {                              // synth có thể vừa dời pos (đổi về 1.0×): tính lại chỗ cắt
+        if (this.now >= st.b) continue;
+        n = Math.min(n, Math.ceil((st.b - this.now) / this.qRate));
+      }
       n = Math.min(n, this.qLen);
       this.emit(out, w, n, this.q);
       this.qRead += n; this.qLen -= n; w += n;
@@ -959,7 +969,9 @@ const engine = {
     try {
       this.ctx = new AC();
       // Card âm thanh 96/192 kHz: bài học không có gì trên 24 kHz, xử lý ở 48 kHz cho nhẹ rồi để hệ thống nâng lên
-      if (this.ctx.sampleRate > 50000) { this.ctx.close(); this.ctx = new AC({ sampleRate: 48000 }); }
+      if (this.ctx.sampleRate > 50000) {
+        try { const low = new AC({ sampleRate: 48000 }); this.ctx.close(); this.ctx = low; } catch { /* giữ tần số của card */ }
+      }
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.82;
