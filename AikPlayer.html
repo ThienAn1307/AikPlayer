@@ -588,11 +588,9 @@ function parseAsf(buf, headerOnly) {
   const guid = o => { let s = ''; for (let i = 0; i < 8; i++) s += u8[o + i].toString(16).padStart(2, '0'); return s; };
   const u64 = o => dv.getUint32(o, true) + dv.getUint32(o + 4, true) * 2 ** 32;
   if (buf.byteLength < 30 || guid(0) !== '3026b2758e66cf11') return null;
-  const headEnd = u64(16), info = { duration: 0, fmt: null, drm: false };
+  const headEnd = u64(16), info = { duration: 0, fmt: null, drm: false, bad: 0 };
   let pktSize = 0;
-  for (let o = 30; o + 24 <= Math.min(headEnd, buf.byteLength);) {
-    const id = guid(o), size = u64(o + 16);
-    if (size < 24 || o + size > buf.byteLength) break;
+  const readObject = (id, o) => {
     if (id === 'a1dcab8c47a9cf11') {
       info.duration = Math.max(0, u64(o + 64) / 1e7 - u64(o + 80) / 1000);
       pktSize = dv.getUint32(o + 96, true);
@@ -603,9 +601,14 @@ function parseAsf(buf, headerOnly) {
         extra: u8.slice(w + 18, w + 18 + dv.getUint16(w + 16, true)),
         span: hasEc ? u8[ec] : 1, vpkt: hasEc ? dv.getUint16(ec + 1, true) : 0, vchunk: hasEc ? dv.getUint16(ec + 3, true) : 0 };
     } else if (id === '2211b3fbbd23d211' || id === '14e68a292226174c') info.drm = true;
+  };
+  for (let o = 30; o + 24 <= Math.min(headEnd, buf.byteLength);) {
+    const id = guid(o), size = u64(o + 16);
+    if (size < 24 || o + size > buf.byteLength) break;
+    try { readObject(id, o); } catch { break; }          // phần đầu bị cắt cụt hoặc ghi sai độ dài
     o += size;
   }
-  if (headerOnly || !info.fmt || !pktSize) return info;
+  if (headerOnly || !info.fmt || pktSize < 64) return info;
 
   const f = info.fmt, out = new Uint8Array(buf.byteLength);
   let len = 0, p = 0;
@@ -614,7 +617,7 @@ function parseAsf(buf, headerOnly) {
     p += type === 3 ? 4 : type; return v;
   };
   const take = n => { out.set(u8.subarray(p, p + n), len); len += n; p += n; };
-  for (let at = headEnd + 50; at + pktSize <= buf.byteLength; at += pktSize) {
+  const readPacket = at => {
     p = at;
     if (u8[p] & 0x80) p += 1 + (u8[p] & 15);
     const lf = u8[p++], pf = u8[p++];
@@ -633,10 +636,13 @@ function parseAsf(buf, headerOnly) {
       }
       p = stop;
     }
+  };
+  for (let at = headEnd + 50; at + pktSize <= buf.byteLength; at += pktSize) {
+    try { readPacket(at); } catch { info.bad++; }        // độ dài sai trong một gói: chỉ bỏ gói đó
   }
   let data = out.subarray(0, len);
   const unit = f.vpkt * f.span;
-  if (f.span > 1 && f.vchunk && f.vpkt > f.vchunk) {   // gỡ xáo trộn "audio spread"
+  if (f.span > 1 && f.vchunk && f.vpkt > f.vchunk && f.vpkt % f.vchunk === 0) {   // gỡ xáo trộn "audio spread"
     const src = data; data = src.slice();
     for (let b = 0; b + unit <= len; b += unit)
       for (let i = 0; i < unit / f.vchunk; i++) {
@@ -884,7 +890,7 @@ class WmaDecoder {
   frame(emit) {
     for (let pos = 0; pos < this.FL;) pos = this.block(pos);
     if (this.p > this.d.length * 8 + 32) throw new Error('WMA: overread');
-    emit(this.c.map(c => c.over.slice(0, this.FL)));
+    emit(this.c.map(c => c.over));
     for (const c of this.c) c.over.copyWithin(0, this.FL);
   }
 
@@ -912,48 +918,52 @@ class WmaDecoder {
   }
 }
 
-/* ArrayBuffer -> { sr, len, chans }. Nhường luồng giao diện định kỳ; alive() = false thì bỏ dở. */
+/* ArrayBuffer -> { sr, chans, bad: tỉ lệ gói hỏng }. Nhường luồng giao diện định kỳ; alive() = false thì bỏ dở. */
+const WMA_MAX_SEC = 3600;
 async function decodeWma(buf, alive) {
   const a = parseAsf(buf), f = a && a.fmt;
-  if (!f) throw new Error('không tìm thấy phần âm thanh trong file WMA/ASF');
+  if (!f) throw new Error('không tìm thấy phần âm thanh trong file WMA');
   if (a.drm) throw new Error('file WMA bị khóa bản quyền (DRM)');
-  if ((f.tag !== 0x160 && f.tag !== 0x161) || f.ch < 1 || f.ch > 2 || !f.align || !a.data)
-    throw new Error('loại WMA này (Pro/Lossless/Voice) chưa được hỗ trợ');
-  const dec = new WmaDecoder(f), parts = [];
-  let bad = 0, t0 = performance.now();
-  const emit = fr => parts.push(fr);
-  for (let o = 0; o + f.align <= a.data.length; o += f.align) {
-    try { dec.packet(a.data.subarray(o, o + f.align), emit); }
+  if (f.tag !== 0x160 && f.tag !== 0x161) throw new Error('loại WMA này (Pro/Lossless/Voice) chưa được hỗ trợ');
+  if (f.ch < 1 || f.ch > 2 || f.align < 16 || f.sr < 8000 || f.sr > 50000 || f.bitRate < 4000 || !a.data)
+    throw new Error('file WMA bị hỏng');
+  if (a.duration > WMA_MAX_SEC) throw new Error('file WMA dài quá 60 phút, hãy cắt nhỏ file');
+  const dec = new WmaDecoder(f), max = Math.min(WMA_MAX_SEC, a.duration * 1.2 + 10) * f.sr;
+  let chans = Array.from({ length: f.ch }, () => new Float32Array(Math.min(max, (a.duration + 1) * f.sr) + dec.FL));
+  let len = -2 * dec.FL, bad = 0, t0 = performance.now();   // hai khối đầu là phần đệm của bộ mã hóa: bỏ
+  const emit = fr => {
+    if (len >= 0 && len < max) {
+      if (len + dec.FL > chans[0].length) chans = chans.map(c => { const n = new Float32Array(c.length * 1.5 + dec.FL); n.set(c); return n; });
+      fr.forEach((x, c) => { const o = chans[c]; for (let i = 0; i < dec.FL; i++) o[len + i] = x[i] / 32768; });
+    }
+    len += dec.FL;
+  };
+  const total = Math.floor(a.data.length / f.align);
+  for (let i = 0; i < total && len < max; i++) {
+    try { dec.packet(a.data.subarray(i * f.align, (i + 1) * f.align), emit); }
     catch { bad++; dec.last = null; }                  // gói hỏng: bỏ qua, đồng bộ lại ở gói sau
     if (performance.now() - t0 > 40) {
       await new Promise(r => setTimeout(r)); t0 = performance.now();
       if (alive && !alive()) return null;
     }
   }
-  if (!parts.length) throw new Error('dữ liệu WMA bị hỏng');
-  emit(dec.c.map(c => c.over.slice(0, dec.FL)));       // nửa khối cuối còn nằm trong bộ đệm ghép
-  if (parts.length > 2) parts.splice(0, 2);            // hai khối đầu là phần đệm của bộ mã hóa
-  const len = parts.length * dec.FL, chans = [];
-  for (let c = 0; c < f.ch; c++) {
-    const x = new Float32Array(len);
-    parts.forEach((p, i) => x.set(p[c], i * dec.FL));
-    for (let i = 0; i < len; i++) x[i] /= 32768;
-    chans.push(x);
-  }
-  return { sr: f.sr, len, chans, bad };
+  emit(dec.c.map(c => c.over));                        // nửa khối cuối còn nằm trong bộ đệm ghép
+  if (len <= 0 || bad > total / 2) throw new Error('file WMA bị hỏng');
+  return { sr: f.sr, chans: chans.map(c => c.subarray(0, len)), bad: (bad + a.bad) / total };
 }
 
 /* ================== Bộ máy phát chất lượng cao ================== */
+const MAX_PCM_SEC = 1800;                              // dài hơn 30 phút: giải nén ra quá 600 MB, để thẻ <video> phát
 const engine = {
-  ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null,
-  elSrc: null, worklet: false, available: false,
-  duration: 0, position: 0, playing: false, loaded: false, ended: false, ready: null,
-  rate: 1, stretch: true, loopA: -1, loopB: -1,
+  ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null, elSrc: null,
+  worklet: false, ready: null, queue: Promise.resolve(), warn: '',
+  duration: 0, position: 0, ended: false, seekId: 0,
+  st: { playing: false, rate: 1, stretch: true, a: -1, b: -1 },
   onended: null,
-
-  ensure() { return this.ready || (this.ready = this.init()); },
+  get playing() { return this.st.playing; },
   get blocked() { return !!this.ctx && this.ctx.state !== 'running'; },   // Safari: 'suspended' hoặc 'interrupted'
 
+  ensure() { return this.ready || (this.ready = this.init()); },
   async init() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
@@ -965,8 +975,7 @@ const engine = {
       this.gain = this.ctx.createGain();
       this.analyser.connect(this.gain);
       this.gain.connect(this.ctx.destination);
-      this.available = true;
-    } catch { this.available = false; return false; }
+    } catch { this.ctx = null; return false; }
     // Mở app bằng double-click (file://) thì Chrome chặn worklet nạp từ blob:, chỉ data: là được
     const code = Wsola.toString() + '\n' + PROC_SRC;
     for (const mk of [() => 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code),
@@ -977,113 +986,101 @@ const engine = {
     return true;
   },
 
+  // Mỗi lúc chỉ giải mã một file; lượt nào bị đổi bài trước khi tới phiên thì bỏ luôn.
   // true: đã nạp; false: nhường cho thẻ <video>. Ném Error khi biết chắc lý do không phát được.
-  async load(file, alive) {
+  load(file, alive, sec) {
+    const run = () => alive() ? this.decode(file, alive, sec) : false;
+    return this.queue = this.queue.then(run, run);
+  },
+  async decode(file, alive, sec) {
     if (!(await this.ensure())) return false;
-    if (file.size > 300 * 1024 * 1024) return false;      // quá lớn: để hệ thống lo
     let raw;
-    try { raw = await file.arrayBuffer(); }
-    catch { throw new Error('không đọc được file (đã bị chuyển chỗ, hoặc chưa tải về từ iCloud)'); }
-    const isWma = !!parseAsf(raw, true);                  // xét nội dung, không tin đuôi file
-    let ab;
-    if (isWma) ab = await this.fromWma(raw, alive);
-    else {
-      try {
-        ab = await new Promise((res, rej) => {
-          const p = this.ctx.decodeAudioData(raw, res, rej);
-          if (p && p.then) p.then(res, rej);
-        });
-      } catch { return false; }
+    try {
+      const wma = !!parseAsf(await file.slice(0, 1 << 16).arrayBuffer(), true);   // xét nội dung, không tin đuôi file
+      if (!wma && (sec > MAX_PCM_SEC || file.size > (sec ? 400 : 60) * 2 ** 20)) return false;
+      raw = await file.arrayBuffer();
+      if (!alive()) return false;
+      if (wma) return await this.decodeWma(raw, alive);
+    } catch (e) {
+      if (e instanceof DOMException) throw new Error('không đọc được file (đã bị chuyển chỗ, hoặc chưa tải về từ iCloud)');
+      throw e;
     }
-    if (!alive() || !ab || !ab.length || (!isWma && ab.duration > 3600)) return false;
-    const chans = [];
-    for (let c = 0; c < ab.numberOfChannels; c++) chans.push(new Float32Array(ab.getChannelData(c)));
-    this.detach();
-    this.duration = ab.duration;
-    this.position = 0; this.ended = false;
-    this.playing = false;
-    try { this.attach(chans, ab.length, ab.numberOfChannels); }
-    catch { return false; }
-    this.loaded = true;
-    this.push();
-    return true;
+    let ab;
+    try {
+      ab = await new Promise((res, rej) => {
+        const p = this.ctx.decodeAudioData(raw, res, rej);
+        if (p && p.then) p.then(res, rej);
+      });
+    } catch { return false; }
+    return alive() && ab.length > 0 && this.attach(ab);
   },
-
-  async fromWma(raw, alive) {
-    const w = await decodeWma(raw, alive);
-    if (!w) return null;
-    const buf = this.ctx.createBuffer(w.chans.length, w.len, w.sr), sr = this.ctx.sampleRate;
+  async decodeWma(raw, alive) {
+    const w = await decodeWma(raw, alive), sr = this.ctx.sampleRate;
+    if (!w) return false;
+    this.warn = w.bad > 0.01 ? 'File WMA bị hỏng một phần, có thể bị mất tiếng ở vài chỗ' : '';
+    const len = w.chans[0].length;
+    if (w.sr === sr) return this.attach({ length: len, duration: len / sr, numberOfChannels: w.chans.length, getChannelData: c => w.chans[c] });
+    const off = new OfflineAudioContext(w.chans.length, Math.ceil(len * sr / w.sr), sr);
+    const buf = off.createBuffer(w.chans.length, len, w.sr), src = off.createBufferSource();
     w.chans.forEach((x, c) => buf.getChannelData(c).set(x));
-    if (w.sr === sr) return buf;
-    const off = new OfflineAudioContext(w.chans.length, Math.ceil(w.len * sr / w.sr), sr);
-    const src = off.createBufferSource();
     src.buffer = buf; src.connect(off.destination); src.start();
-    return off.startRendering();                          // máy Mac thường chạy 48 kHz, file là 44.1 kHz
+    const ab = await off.startRendering();            // máy Mac thường chạy 48 kHz, file là 44.1 kHz
+    return alive() && this.attach(ab);
   },
 
-  attach(chans, len, nch) {
+  attach(ab) {
+    this.detach();
+    const nch = Math.min(2, ab.numberOfChannels), pad = Math.ceil(this.ctx.sampleRate / 10);
+    const chans = Array.from({ length: nch }, (_, c) => { const x = new Float32Array(ab.length + pad); x.set(ab.getChannelData(c)); return x; });
     if (this.worklet) {
       this.node = new AudioWorkletNode(this.ctx, 'aik-hq', {
-        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [nch],
-        processorOptions: { channels: nch }
-      });
-      this.node.port.onmessage = e => this.onMsg(e.data);
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [nch], processorOptions: { channels: nch } });
+      this.node.port.onmessage = ({ data: d }) => {
+        if (d.id !== this.seekId) return;              // tin gửi trước cú tua mới nhất
+        if (d.t === 'pos') this.position = Math.min(this.duration, d.sec); else this.finish();
+      };
       const bufs = chans.map(c => c.buffer);
-      this.node.port.postMessage({ t: 'load', chans: bufs, len }, bufs);
+      this.post({ t: 'load', chans: bufs, len: ab.length }, bufs);
       this.node.connect(this.analyser);
     } else {
       this.wsola = new Wsola(this.ctx.sampleRate, nch);
-      this.wsola.setData(chans, len);
-      this.sp = this.ctx.createScriptProcessor(4096, 0, nch);
-      this.sp.onaudioprocess = e => {
-        const ob = e.outputBuffer, out = [];
-        for (let c = 0; c < ob.numberOfChannels; c++) out.push(ob.getChannelData(c));
-        if (!this.playing) { for (const o of out) o.fill(0); return; }
-        const got = this.wsola.render(out, ob.length, this.rate, this.stretch,
-          Math.round(this.loopA * this.ctx.sampleRate), this.loopB * this.ctx.sampleRate);
-        this.position = this.wsola.pos / this.ctx.sampleRate;
-        if (got < ob.length) {
-          for (const o of out) o.fill(0, got);
-          this.finish();
-        }
+      this.wsola.setData(chans, ab.length);
+      this.sp = this.ctx.createScriptProcessor(2048, 0, nch);
+      this.sp.onaudioprocess = ({ outputBuffer: ob }) => {
+        const out = Array.from({ length: ob.numberOfChannels }, (_, c) => ob.getChannelData(c));
+        const more = this.wsola.render(out, ob.length, this.sampleState());
+        this.position = this.wsola.now / this.ctx.sampleRate;
+        if (!more) this.finish();
       };
       this.sp.connect(this.analyser);
     }
+    this.duration = ab.duration;
+    this.position = 0; this.ended = false;
+    this.set({});
+    return true;
   },
-
   detach() {
     this.post({ t: 'dispose' });
-    if (this.node) { try { this.node.disconnect(); this.node.port.onmessage = null; } catch {} this.node = null; }
-    if (this.sp) { try { this.sp.disconnect(); this.sp.onaudioprocess = null; } catch {} this.sp = null; }
-    this.wsola = null; this.loaded = false;
+    if (this.node) { this.node.disconnect(); this.node.port.onmessage = null; this.node = null; }
+    if (this.sp) { this.sp.disconnect(); this.sp.onaudioprocess = null; this.sp = null; }
+    this.wsola = null; this.duration = 0; this.position = 0; this.st.playing = false;
   },
+  finish() { this.st.playing = false; this.ended = true; this.position = this.duration; if (this.onended) this.onended(); },
 
-  onMsg(d) {
-    if (d.t === 'pos') this.position = d.sec;
-    else if (d.t === 'ended') this.finish();
-  },
-  finish() { this.playing = false; this.ended = true; if (this.onended) this.onended(); },
-
-  post(m) { if (this.node) try { this.node.port.postMessage(m); } catch {} },
-  push() {
-    this.post({ t: 'rate', rate: this.rate });
-    this.post({ t: 'stretch', on: this.stretch });
-    this.post({ t: 'loop', a: this.loopA, b: this.loopB });
-  },
-  setRate(r) { this.rate = r; this.post({ t: 'rate', rate: r }); },
-  setStretch(on) { this.stretch = on; this.post({ t: 'stretch', on }); },
-  setLoop(a, b) { this.loopA = a; this.loopB = b; this.post({ t: 'loop', a, b }); },
+  post(m, transfer = []) { if (this.node) this.node.port.postMessage(m, transfer); },
+  sampleState() { const sr = this.ctx ? this.ctx.sampleRate : 0; return { ...this.st, a: Math.round(this.st.a * sr), b: Math.round(this.st.b * sr) }; },
+  set(st) { Object.assign(this.st, st); this.post({ t: 'set', st: this.sampleState() }); },
   seek(sec) {
     this.position = sec; this.ended = false;
-    this.post({ t: 'seek', sec });
-    if (this.wsola) this.wsola.seek(Math.round(sec * this.ctx.sampleRate));
+    this.post({ t: 'seek', sec, id: ++this.seekId });
+    if (this.wsola) this.wsola.seek(sec * this.ctx.sampleRate);
   },
   play() {
     this.resume();
     if (this.ended) this.seek(0);                         // đã hết bài: phát lại từ đầu
-    this.playing = true; this.post({ t: 'play' });
+    this.set({ playing: true });
   },
-  pause() { this.playing = false; this.post({ t: 'pause' }); },
+  pause() { this.set({ playing: false }); },
   resume() { if (this.blocked) this.ctx.resume().catch(() => {}); },
 
   // Đưa thẻ <video> vào cùng chuỗi xử lý để phổ âm thanh và âm lượng dùng chung
