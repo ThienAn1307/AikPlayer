@@ -95,13 +95,17 @@ final class FakeDrag: NSObject, NSDraggingInfo {
         try? png.write(to: URL(fileURLWithPath: shot))
     }
 
-    delegate.window.styleMask.contains(.fullScreen) ? report("Bắt đầu ở dạng cửa sổ", false) : ()
+    // Chờ hiệu ứng xong hẳn: macOS bỏ qua lệnh thoát khi cửa sổ còn đang phóng to
+    var entered = false, exited = false
+    let center = NotificationCenter.default
+    let watchers = [center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: nil, queue: .main) { _ in entered = true },
+                    center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { _ in exited = true }]
     _ = await js("toggleFull()")
-    try? await Task.sleep(nanoseconds: 2_500_000_000)
-    let full = delegate.window.styleMask.contains(.fullScreen)
+    for _ in 0..<150 where !entered { try? await Task.sleep(nanoseconds: 100_000_000) }
     _ = await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))")
-    try? await Task.sleep(nanoseconds: 2_500_000_000)
-    report("Toàn màn hình rồi Esc", full && !delegate.window.styleMask.contains(.fullScreen), "vào: \(full)")
+    for _ in 0..<150 where !exited { try? await Task.sleep(nanoseconds: 100_000_000) }
+    report("Toàn màn hình rồi Esc", entered && exited, "vào: \(entered), ra: \(exited)")
+    watchers.forEach(center.removeObserver)
 
     var load = "globalThis.FIX = {};"
     for name in ["wma-doi-duoi.mp3", "that.mp3", "video.mp4"] {
