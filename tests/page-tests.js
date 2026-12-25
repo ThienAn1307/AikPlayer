@@ -1,0 +1,123 @@
+// Test chạy NGAY TRONG trang, nên dùng chung được cho Chrome (tests/run-chrome.mjs) và WKWebView của app macOS.
+// Người gọi nạp sẵn globalThis.FIX = { 'tên file': base64 }. Trả về [{ name, ok, info }].
+globalThis.runPageTests = async only => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(30); } return false; };
+  const fixture = (key, name = key) => new File([Uint8Array.from(atob(FIX[key]), c => c.charCodeAt(0))], name);
+  const wav = (name, sec, freq = 440, sr = 22050) => {
+    const n = Math.round(sec * sr), b = new DataView(new ArrayBuffer(44 + n * 2));
+    const s = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+    s(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true);
+    b.setUint16(22, 1, true); b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true);
+    b.setUint16(34, 16, true); s(36, 'data'); b.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, 9000 * Math.sin(2 * Math.PI * freq * i / sr), true);
+    return new File([b.buffer], name);
+  };
+  const peak = () => { const a = new Float32Array(256); engine.analyser.getFloatTimeDomainData(a); return Math.max(...a.map(Math.abs)); };
+  const loud = () => until(() => engine.analyser && peak() > 0.01);
+  const state = () => ({ mode: player.mode, t: player.currentTime, d: player.duration, cur: current, n: playlist.length, paused: player.paused,
+    ctx: engine.ctx && engine.ctx.state, name: $('trackName').textContent });
+  const open = async (files, play = true) => { setPlaylist(files); await until(() => !loading); if (play && player.paused) player.play(); };
+  const SR = 48000;
+  const sine = (n, f) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin(2 * Math.PI * f * i / SR));
+  const synth = (data, st, count) => {                 // chạy WSOLA không cần loa
+    const w = new Wsola(SR, 1), pad = new Float32Array(data.length + SR / 10); pad.set(data); w.setData([pad], data.length);
+    const s = Object.assign({ playing: true, rate: 1, stretch: true, a: -1, b: -1 }, st), out = new Float32Array(count);
+    const run = (from, to) => { for (let i = from; i < to; i += 128) w.render([out.subarray(i, Math.min(to, i + 128))], Math.min(128, to - i), s); };
+    return { w, s, out, run };
+  };
+  const max = x => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  const step = x => { let m = 0; for (let i = 1; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - x[i - 1])); return m; };
+
+  const T = {
+    'WMA đuôi mp3 có tiếng, đúng thời lượng': async () => { await open([fixture('wma-doi-duoi.mp3')]); return await loud() && Math.abs(player.duration - 4.97) < 0.1 && player.mode === 'engine' || state(); },
+    'MP3 thật có tiếng': async () => { await open([fixture('that.mp3')]); return await loud() || state(); },
+    'Dùng AudioWorklet': async () => { await open([wav('a.wav', 2)]); return engine.worklet || { secure: isSecureContext, origin }; },
+    'Video phát được và có tiếng': async () => { await open([fixture('video.mp4')]); return await loud() && document.querySelector('.video-mode') !== null || state(); },
+    'Đổi về chậm không phát lại tiếng cũ': () => {
+      const d = sine(SR * 3, 300); d.fill(0, 12000);            // từ mẫu 12000 trở đi là im lặng
+      const { s, out, run } = synth(d, { rate: 0.7 }, SR);
+      run(0, 9600); s.rate = 1; run(9600, 24000); s.rate = 0.7; run(24000, SR);
+      const m = max(out.subarray(24000)); return m < 0.001 || m;
+    },
+    'Lặp A-B dừng đúng tại B': () => {
+      const bad = [];
+      for (const rate of [1, 0.7, 1.5]) {
+        const d = new Float32Array(SR * 2); d.fill(0.8, SR);          // từ B trở đi là tiếng lớn: lọt một mẫu là thấy
+        const { s, out, run } = synth(d, { rate, a: SR / 2, b: SR - 1100 }, SR * 3); run(0, SR * 3);
+        const m = max(out); if (m > 0.001) bad.push([rate, m]);
+      }
+      return !bad.length || bad;
+    },
+    'Lặp, tua, dừng, đổi tốc độ không có tiếng tách': () => {
+      const { w, s, out, run } = synth(sine(SR * 4, 200), { a: 1000, b: 13117 }, SR * 2);
+      run(0, 30000); s.b = -1; run(30000, 40000); w.seek(70011); run(40000, 50000); s.playing = false; run(50000, 55000);
+      s.playing = true; run(55000, 60000); s.rate = 0.8; run(60000, 75000); s.rate = 1; run(75000, SR * 2);
+      const m = step(out); return m < 0.03 || m;
+    },
+    'Phát chậm hết đến mẫu cuối': () => {
+      const d = new Float32Array(SR); d.fill(0.5, SR - 1200, SR);
+      const { out, run } = synth(d, { rate: 0.8 }, SR * 1.5); run(0, SR * 1.5);
+      return max(out) > 0.4 || max(out);
+    },
+    'Mở nhiều file: nạp sẵn bài đầu, chưa phát': async () => { setPlaylist([wav('1.wav', 2), wav('2.wav', 2)]); await until(() => !loading && player.mode === 'engine'); await sleep(200); return player.paused && player.duration > 1.9 && current === 0 || state(); },
+    'Mở đúng một file: phát luôn': async () => { setPlaylist([wav('1.wav', 3)]); return await loud() || state(); },
+    'Chế độ dừng: hết bài không nhảy bài': async () => { setMode('stop'); await open([wav('1.wav', 1), wav('2.wav', 3)]); await sleep(1800); return current === 0 && player.paused || state(); },
+    'Chế độ cả danh sách: tự sang bài sau': async () => { setMode('all'); await open([wav('1.wav', 1), wav('2.wav', 3)]); return await until(() => current === 1 && !player.paused && player.currentTime > 0.1) || state(); },
+    'Chế độ lặp một bài': async () => { setMode('one'); await open([wav('1.wav', 1), wav('2.wav', 3)]); await sleep(1700); return current === 0 && !player.paused || state(); },
+    'Gặp file hỏng khi phát cả danh sách: báo rồi bỏ qua': async () => {
+      setMode('all'); await open([wav('1.wav', 1), new File(['hong'], '2.mp3'), wav('3.wav', 4)]);
+      const seen = await until(() => /Không phát được/.test($('trackName').textContent), 4000);
+      return seen && await until(() => current === 2 && !player.paused) || [seen, state()];
+    },
+    'Danh sách toàn file hỏng không chạy vòng mãi': async () => { setMode('all'); setPlaylist([new File(['x'], '1.mp3'), new File(['x'], '2.mp3')]); await sleep(300); next(true); await sleep(7000); const c = loadSeq; await sleep(3000); return loadSeq === c || 'vẫn đang chạy vòng'; },
+    'Bấm Dừng lúc đang mở bài': async () => { const p = playIndexWith([wav('1.wav', 3)]); stopAll(); await p; await sleep(500); return player.paused && !loading || state(); },
+    'Đổi bài liên tục chỉ giải mã lần lượt': async () => {
+      await open(Array.from({ length: 9 }, (_, i) => wav(i + '.wav', 20)), false);
+      const real = engine.ctx.decodeAudioData; let now = 0, max = 0, total = 0;
+      engine.ctx.decodeAudioData = function (b, ok, no) { total++; max = Math.max(max, ++now); return real.call(this, b, x => { now--; ok(x); }, e => { now--; no(e); }); };
+      for (let i = 1; i < 9; i++) playIndex(i);
+      await until(() => !loading); delete engine.ctx.decodeAudioData;
+      return max === 1 && total <= 3 && current === 8 && Math.abs(player.duration - 20) < 0.1 || { max, total, ...state() };
+    },
+    'File quá dài không bị giải mã hết vào bộ nhớ': async () => {
+      await engine.ensure(); let n = 0; engine.ctx.decodeAudioData = () => { n++; return Promise.reject(new Error('x')); };
+      const r = await engine.load(wav('dai.wav', 1), () => true, 4000); delete engine.ctx.decodeAudioData; return r === false && n === 0 || [r, n];
+    },
+    'Video lặp A-B sát cuối không nhảy bài': async () => {
+      setMode('all'); await open([fixture('video.mp4', '1.mp4'), wav('2.wav', 3)]); await until(() => player.currentTime > 0.1);
+      player.currentTime = 3.2; pointA = 3; pointB = player.duration - 0.01; pushLoop(); await sleep(2500);
+      return current === 0 && !player.paused || state();
+    },
+    'Mở nhầm danh sách thì hoàn tác được': async () => {
+      await open([wav('1.wav', 3), wav('2.wav', 3)]); await open([wav('9.wav', 3)]);
+      const shown = !$('undo').hidden; $('undoBtn').click(); await until(() => !loading);
+      return shown && playlist.length === 2 && playlist[0].name === '1.wav' && player.paused || [shown, state()];
+    },
+    'Bỏ một bài khỏi danh sách': async () => { await open([wav('1.wav', 3), wav('2.wav', 3), wav('3.wav', 3)]); removeAt(1); const a = playlist.map(x => x.name).join(); removeAt(0); return a === '1.wav,3.wav' && playlist.length === 1 && player.paused || [a, state()]; },
+    'Thiếu API toàn màn hình không văng lỗi': () => {
+      const el = document.documentElement; el.requestFullscreen = el.webkitRequestFullscreen = undefined;
+      try { toggleFull(); return true; } finally { delete el.requestFullscreen; delete el.webkitRequestFullscreen; }
+    },
+    'WMA hỏng/độc hại báo lỗi, không treo': async () => {
+      const good = new Uint8Array(await fixture('wma-doi-duoi.mp3').arrayBuffer()), bad = [];
+      for (let k = 0; k < 60; k++) {
+        const b = good.slice(); for (let j = 0; j < 6; j++) b[30 + (k * 7919 + j * 104729) % (k % 2 ? 900 : b.length - 30)] = (k * 31 + j * 17) & 255;
+        const t = performance.now(); let x;
+        try { x = await decodeWma(b.buffer); } catch (e) { if (/[Oo]ffset|bounds|undefined|Invalid/.test(e.message)) bad.push(e.message); }
+        if (performance.now() - t > 1500) bad.push('chậm ' + k); if (x && x.len / x.sr > 60) bad.push('dài ' + k);
+      }
+      return !bad.length || bad.slice(0, 4);
+    },
+  };
+  const playIndexWith = files => { setPlaylist(files); return until(() => !loading); };
+  const res = [];
+  for (const [name, fn] of Object.entries(T)) {
+    if (only && !new RegExp(only).test(name)) continue;
+    let info;
+    try { info = await Promise.race([fn(), sleep(20000).then(() => 'quá 20 giây')]); } catch (e) { info = 'lỗi: ' + e.message; }
+    res.push({ name, ok: info === true, info: info === true ? '' : JSON.stringify(info) });
+    try { stopAll(); setMode('stop'); setRate(1, false); clearAB(true); } catch { /* bản cũ chưa có hàm này */ }
+  }
+  return res;
+};
