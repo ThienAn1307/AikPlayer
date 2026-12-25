@@ -951,3 +951,396 @@ async function decodeWma(buf, alive) {
   return { sr: f.sr, len, chans, bad };
 }
 
+/* ================== Bộ máy phát chất lượng cao ================== */
+const engine = {
+  ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null,
+  elSrc: null, worklet: false, available: false,
+  duration: 0, position: 0, playing: false, loaded: false, ended: false, ready: null,
+  rate: 1, stretch: true, loopA: -1, loopB: -1,
+  onended: null,
+
+  ensure() { return this.ready || (this.ready = this.init()); },
+  get blocked() { return !!this.ctx && this.ctx.state !== 'running'; },   // Safari: 'suspended' hoặc 'interrupted'
+
+  async init() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    try {
+      this.ctx = new AC();
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.82;
+      this.gain = this.ctx.createGain();
+      this.analyser.connect(this.gain);
+      this.gain.connect(this.ctx.destination);
+      this.available = true;
+    } catch { this.available = false; return false; }
+    // Mở app bằng double-click (file://) thì Chrome chặn worklet nạp từ blob:, chỉ data: là được
+    const code = Wsola.toString() + '\n' + PROC_SRC;
+    for (const mk of [() => 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code),
+      () => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))]) {
+      try { await this.ctx.audioWorklet.addModule(mk()); this.worklet = true; break; }
+      catch { this.worklet = false; }              // không có worklet thì dùng bản dự phòng
+    }
+    return true;
+  },
+
+  // true: đã nạp; false: nhường cho thẻ <video>. Ném Error khi biết chắc lý do không phát được.
+  async load(file, alive) {
+    if (!(await this.ensure())) return false;
+    if (file.size > 300 * 1024 * 1024) return false;      // quá lớn: để hệ thống lo
+    let raw;
+    try { raw = await file.arrayBuffer(); }
+    catch { throw new Error('không đọc được file (đã bị chuyển chỗ, hoặc chưa tải về từ iCloud)'); }
+    const isWma = !!parseAsf(raw, true);                  // xét nội dung, không tin đuôi file
+    let ab;
+    if (isWma) ab = await this.fromWma(raw, alive);
+    else {
+      try {
+        ab = await new Promise((res, rej) => {
+          const p = this.ctx.decodeAudioData(raw, res, rej);
+          if (p && p.then) p.then(res, rej);
+        });
+      } catch { return false; }
+    }
+    if (!alive() || !ab || !ab.length || (!isWma && ab.duration > 3600)) return false;
+    const chans = [];
+    for (let c = 0; c < ab.numberOfChannels; c++) chans.push(new Float32Array(ab.getChannelData(c)));
+    this.detach();
+    this.duration = ab.duration;
+    this.position = 0; this.ended = false;
+    this.playing = false;
+    try { this.attach(chans, ab.length, ab.numberOfChannels); }
+    catch { return false; }
+    this.loaded = true;
+    this.push();
+    return true;
+  },
+
+  async fromWma(raw, alive) {
+    const w = await decodeWma(raw, alive);
+    if (!w) return null;
+    const buf = this.ctx.createBuffer(w.chans.length, w.len, w.sr), sr = this.ctx.sampleRate;
+    w.chans.forEach((x, c) => buf.getChannelData(c).set(x));
+    if (w.sr === sr) return buf;
+    const off = new OfflineAudioContext(w.chans.length, Math.ceil(w.len * sr / w.sr), sr);
+    const src = off.createBufferSource();
+    src.buffer = buf; src.connect(off.destination); src.start();
+    return off.startRendering();                          // máy Mac thường chạy 48 kHz, file là 44.1 kHz
+  },
+
+  attach(chans, len, nch) {
+    if (this.worklet) {
+      this.node = new AudioWorkletNode(this.ctx, 'aik-hq', {
+        numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [nch],
+        processorOptions: { channels: nch }
+      });
+      this.node.port.onmessage = e => this.onMsg(e.data);
+      const bufs = chans.map(c => c.buffer);
+      this.node.port.postMessage({ t: 'load', chans: bufs, len }, bufs);
+      this.node.connect(this.analyser);
+    } else {
+      this.wsola = new Wsola(this.ctx.sampleRate, nch);
+      this.wsola.setData(chans, len);
+      this.sp = this.ctx.createScriptProcessor(4096, 0, nch);
+      this.sp.onaudioprocess = e => {
+        const ob = e.outputBuffer, out = [];
+        for (let c = 0; c < ob.numberOfChannels; c++) out.push(ob.getChannelData(c));
+        if (!this.playing) { for (const o of out) o.fill(0); return; }
+        const got = this.wsola.render(out, ob.length, this.rate, this.stretch,
+          Math.round(this.loopA * this.ctx.sampleRate), this.loopB * this.ctx.sampleRate);
+        this.position = this.wsola.pos / this.ctx.sampleRate;
+        if (got < ob.length) {
+          for (const o of out) o.fill(0, got);
+          this.finish();
+        }
+      };
+      this.sp.connect(this.analyser);
+    }
+  },
+
+  detach() {
+    this.post({ t: 'dispose' });
+    if (this.node) { try { this.node.disconnect(); this.node.port.onmessage = null; } catch {} this.node = null; }
+    if (this.sp) { try { this.sp.disconnect(); this.sp.onaudioprocess = null; } catch {} this.sp = null; }
+    this.wsola = null; this.loaded = false;
+  },
+
+  onMsg(d) {
+    if (d.t === 'pos') this.position = d.sec;
+    else if (d.t === 'ended') this.finish();
+  },
+  finish() { this.playing = false; this.ended = true; if (this.onended) this.onended(); },
+
+  post(m) { if (this.node) try { this.node.port.postMessage(m); } catch {} },
+  push() {
+    this.post({ t: 'rate', rate: this.rate });
+    this.post({ t: 'stretch', on: this.stretch });
+    this.post({ t: 'loop', a: this.loopA, b: this.loopB });
+  },
+  setRate(r) { this.rate = r; this.post({ t: 'rate', rate: r }); },
+  setStretch(on) { this.stretch = on; this.post({ t: 'stretch', on }); },
+  setLoop(a, b) { this.loopA = a; this.loopB = b; this.post({ t: 'loop', a, b }); },
+  seek(sec) {
+    this.position = sec; this.ended = false;
+    this.post({ t: 'seek', sec });
+    if (this.wsola) this.wsola.seek(Math.round(sec * this.ctx.sampleRate));
+  },
+  play() {
+    this.resume();
+    if (this.ended) this.seek(0);                         // đã hết bài: phát lại từ đầu
+    this.playing = true; this.post({ t: 'play' });
+  },
+  pause() { this.playing = false; this.post({ t: 'pause' }); },
+  resume() { if (this.blocked) this.ctx.resume().catch(() => {}); },
+
+  // Đưa thẻ <video> vào cùng chuỗi xử lý để phổ âm thanh và âm lượng dùng chung
+  hookElement() {
+    if (this.elSrc || !this.ctx) return;
+    try {
+      this.elSrc = this.ctx.createMediaElementSource(video);
+      this.elSrc.connect(this.analyser);
+    } catch { this.elSrc = null; }
+  }
+};
+
+/* ================== Mặt tiền chung cho hai chế độ phát ================== */
+const player = {
+  mode: 'none',                       // 'engine' (nhạc, chất lượng cao) | 'element' (video)
+  get duration() {
+    if (this.mode === 'engine') return engine.duration;
+    if (this.mode === 'none') return 0;
+    return isFinite(video.duration) ? video.duration : 0;
+  },
+  get currentTime() { return this.mode === 'engine' ? engine.position : this.mode === 'none' ? 0 : video.currentTime; },
+  set currentTime(t) {
+    const d = this.duration;
+    t = Math.max(0, Math.min(t, d || 0));
+    if (this.mode === 'engine') engine.seek(t);
+    else if (isFinite(video.duration)) video.currentTime = t;
+  },
+  // Trình duyệt chặn âm thanh thì coi như đang dừng, để nút ▶ bấm một lần là có tiếng
+  get paused() {
+    return this.mode === 'engine' ? !engine.playing || engine.blocked : video.paused || (!!engine.elSrc && engine.blocked);
+  },
+  play() {
+    if (this.mode === 'engine') engine.play();
+    else { engine.resume(); video.play().catch(() => {}); }
+  },
+  pause() { if (this.mode === 'engine') engine.pause(); else video.pause(); }
+};
+
+/* ================== Trạng thái ứng dụng ================== */
+let playlist = [];
+let current = -1;
+let pointA = null, pointB = null;
+let repeatAll = true, shuffle = false;
+let osdTimer = null, loadSeq = 0, loading = false;
+let volume = 1, muted = false;
+const RATE_MIN = 0.5, RATE_MAX = 2.0, RATE_STEP = 0.1;
+let rate = 1, preservePitch = loadPitch();
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function fmt(s, long) {
+  if (!isFinite(s) || s < 0) s = 0;
+  s = Math.floor(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  const p2 = n => String(n).padStart(2, '0');
+  if (long) return `${p2(h)}:${p2(m)}:${p2(ss)}`;
+  return h ? `${h}:${p2(m)}:${p2(ss)}` : `${p2(m)}:${p2(ss)}`;
+}
+function osd(msg, ms = 1400) {
+  $('osd').textContent = msg; $('osd').classList.add('show');
+  clearTimeout(osdTimer); osdTimer = setTimeout(() => $('osd').classList.remove('show'), ms);
+}
+function urlOf(item) {
+  if (!item.url) item.url = URL.createObjectURL(item.file);
+  return item.url;
+}
+function releaseAll() {
+  for (const it of playlist) if (it.url) { URL.revokeObjectURL(it.url); it.url = null; }
+}
+function loadVolume() {
+  try { const v = parseFloat(localStorage.getItem('aik.volume')); return isFinite(v) ? v : 1; }
+  catch { return 1; }
+}
+function saveVolume(v) { try { localStorage.setItem('aik.volume', String(v)); } catch {} }
+function loadPitch() { try { return localStorage.getItem('aik.pitch') !== '0'; } catch { return true; } }
+function savePitch(on) { try { localStorage.setItem('aik.pitch', on ? '1' : '0'); } catch {} }
+
+/* ================== Đọc thời lượng cho danh sách ================== */
+const probeQ = [];
+let probing = false;
+function queueProbe(item) {
+  if (item.dur !== undefined || probeQ.includes(item)) return;
+  probeQ.push(item); runProbe();
+}
+async function runProbe() {
+  if (probing) return;
+  probing = true;
+  while (probeQ.length) {
+    const item = probeQ.shift(), d = await probe(item.file);
+    if (!item.dur) item.dur = isFinite(d) ? d : 0;
+    showDur(item);
+  }
+  probing = false;
+}
+async function probe(file) {
+  try {
+    const asf = parseAsf(await file.slice(0, 1 << 19).arrayBuffer(), true);
+    if (asf) return asf.duration;
+  } catch { return 0; }
+  const a = document.createElement('audio'), url = URL.createObjectURL(file);
+  const d = await new Promise(res => {
+    a.preload = 'metadata';
+    a.onloadedmetadata = () => res(a.duration);
+    a.onerror = () => res(0);
+    setTimeout(res, 5000, 0);                      // một file kẹt không được làm nghẽn cả danh sách
+    a.src = url;
+  });
+  a.removeAttribute('src'); URL.revokeObjectURL(url);
+  return d;
+}
+// Chỉ sửa đúng một ô, không vẽ lại cả danh sách (vẽ lại làm mất cú double-click và giật thanh cuộn)
+function showDur(item) {
+  if (!item.row) return;
+  item.row.querySelector('.dur').textContent = item.err ? '⚠ lỗi' : item.dur ? fmt(item.dur, true) : '';
+  item.row.classList.toggle('bad', !!item.err);
+  item.row.title = item.err || 'Double-click để phát bài này';
+}
+
+/* ================== Danh sách phát ================== */
+function renderPlaylist() {
+  const box = $('pl-items');
+  box.innerHTML = '';
+  if (!playlist.length) {
+    box.innerHTML = '<div id="pl-empty">Danh sách trống.<br>Nhấn <b>📁 Mở thư mục</b> ở góc trên,<br>hoặc kéo thả file nhạc vào cửa sổ.</div>';
+    return;
+  }
+  const manyDirs = new Set(playlist.map(x => x.dir)).size > 1;
+  playlist.forEach((item, i) => {
+    queueProbe(item);
+    const div = document.createElement('div');
+    div.className = 'pl-item' + (i === current ? ' current' : '');
+    div.innerHTML = '<span class="dot"></span><span class="name"></span><span class="dir"></span><span class="dur"></span>';
+    div.querySelector('.dot').textContent = i === current ? '▶' : '';
+    div.querySelector('.name').textContent = `${i + 1}. ${item.name}`;
+    div.querySelector('.dir').textContent = manyDirs ? item.dir : '';
+    item.row = div; showDur(item);
+    div.ondblclick = () => playIndex(i);
+    box.appendChild(div);
+  });
+  const cur = box.querySelector('.current');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+
+function setPlaylist(files, append) {
+  // "._tên.mp3" là file phụ do macOS tạo khi chép qua USB/zip, không phải nhạc
+  const media = files.filter(f => MEDIA_RE.test(f.name) && !f.name.startsWith('.'));
+  if (!media.length) { osd('⚠ Không có file nhạc/video nào trong ' + files.length + ' file đã chọn', 3000); return; }
+  const items = media.map(f => {
+    const path = f.aikPath || f.webkitRelativePath || f.name;
+    return { name: f.name, path, dir: path.split('/').slice(-2, -1)[0] || '', file: f, url: null, dur: undefined };
+  }).sort((a, b) => collator.compare(a.path, b.path));
+  if (append && playlist.length) {
+    playlist.push(...items);
+    renderPlaylist();
+    osd('➕ Đã thêm ' + items.length + ' file');
+    return;
+  }
+  releaseAll();
+  probeQ.length = 0;
+  playlist = items;
+  current = -1;
+  playIndex(0);
+}
+
+function fail(item, reason) {
+  loading = false;
+  player.mode = 'none';
+  item.err = 'Không phát được: ' + reason;
+  $('trackName').textContent = '⚠ ' + item.name + ' — ' + item.err;
+  $('trackName').classList.add('bad');
+  showDur(item); updateEngineBadge();
+  osd('⚠ ' + item.err, 4000);
+}
+
+async function playIndex(i) {
+  if (!playlist.length) return;
+  if (i >= playlist.length) { if (!repeatAll) return; i = 0; }
+  if (i < 0) return;
+  clearAB(true);
+  current = i;
+  const item = playlist[i];
+  const seq = ++loadSeq;
+  loading = true; item.err = null;
+  $('trackName').classList.remove('bad');
+  // Dừng bài cũ ngay lập tức: nếu để nó chạy tiếp trong lúc giải mã bài mới,
+  // nó có thể phát hết rồi tự nhảy bài, tranh chấp với lượt mở này.
+  engine.pause();
+  video.pause();
+  player.mode = 'none';
+  $('display').classList.remove('video-mode');
+  $('trackName').textContent = item.name;
+  document.title = item.name + ' — AikPlayer';
+  renderPlaylist();
+
+  if (!item.file.size) return fail(item, 'file rỗng (0 byte), hãy tải hoặc chép lại file');
+  let useEngine = false;
+  if (!VIDEO_RE.test(item.name)) {
+    osd('⏳ Đang xử lý ' + item.name, 5000);
+    let err = null;
+    try { useEngine = await engine.load(item.file, () => seq === loadSeq); } catch (e) { err = e; }
+    if (seq !== loadSeq) return;                 // người dùng đã đổi bài giữa chừng
+    if (err) return fail(item, err.message);
+  }
+
+  if (useEngine) {
+    player.mode = 'engine';
+    item.dur = engine.duration; showDur(item);
+    engine.setRate(rate);
+    engine.setStretch(preservePitch);
+    engine.setLoop(-1, -1);
+    engine.seek(0);
+    engine.play();
+  } else {
+    player.mode = 'element';
+    engine.detach();
+    await engine.ensure();
+    if (seq !== loadSeq) return;
+    engine.hookElement();
+    video.src = urlOf(item);
+    video.currentTime = 0;
+    video.playbackRate = rate;
+    applyPitchToElement();
+    player.play();
+  }
+  loading = false;
+  applyVolume();
+  updateEngineBadge();
+  osd('▶ ' + item.name);
+  setTimeout(() => {                               // Safari chặn tiếng khi chưa có cú bấm nào (vd. vừa kéo thả file)
+    if (seq === loadSeq && engine.blocked && (engine.playing || !video.paused)) osd('Trình duyệt đang chặn tiếng, nhấn ▶ hoặc Space để nghe', 6000);
+  }, 700);
+}
+const next = () => playIndex(shuffle && playlist.length > 1   // ngẫu nhiên nhưng không lặp lại bài vừa phát
+  ? (current + 1 + Math.floor(Math.random() * (playlist.length - 1))) % playlist.length : current + 1);
+const prev = () => playIndex(Math.max(0, current - 1));
+
+function updateEngineBadge() {
+  const b = $('engineBadge');
+  if (player.mode === 'engine') {
+    b.textContent = 'Chất lượng cao (WSOLA' + (engine.worklet ? '' : ', dự phòng') + ')';
+    b.classList.add('hq');
+    $('mEngine').textContent = 'HQ';
+  } else if (player.mode === 'element') {
+    b.textContent = 'Bộ giải mã hệ thống';
+    b.classList.remove('hq');
+    $('mEngine').textContent = 'sys';
+  } else {
+    b.textContent = 'chưa mở file';
+    b.classList.remove('hq');
+    $('mEngine').textContent = '—';
+  }
+}
+
