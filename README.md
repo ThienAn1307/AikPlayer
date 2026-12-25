@@ -98,7 +98,7 @@ cho lần mở sau. Đổi bài không làm mất tốc độ đang chọn.
 Dòng **Âm thanh** trong bảng Cài đặt cho biết đang dùng bộ nào:
 
 - **Chất lượng cao**: file nhạc, thuật toán tự cài.
-- **Bộ giải mã hệ thống**: file video, nhạc dài hơn 30 phút (để không chiếm hết bộ nhớ), hoặc định dạng
+- **Bộ giải mã hệ thống**: file video, nhạc dài hơn 30 phút (để không chiếm hết bộ nhớ; trừ WMA), hoặc định dạng
   app không tự giải mã được. Khi đó phát chậm có thể hơi rè; tắt “Giữ cao độ” là hết.
 
 ## Lặp đoạn A-B
