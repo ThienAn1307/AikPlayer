@@ -1344,3 +1344,359 @@ function updateEngineBadge() {
   }
 }
 
+/* ================== Phổ âm thanh ================== */
+const canvas = $('spectrum'), ctx2d = canvas.getContext('2d');
+let freqData = null;
+function drawSpectrum() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  }
+  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx2d.clearRect(0, 0, w, h);
+  if (!engine.analyser) return;
+  if (!freqData || freqData.length !== engine.analyser.frequencyBinCount)
+    freqData = new Uint8Array(engine.analyser.frequencyBinCount);
+  engine.analyser.getByteFrequencyData(freqData);
+  const bars = 56, gap = 2, bw = (w - gap * bars) / bars;
+  if (bw <= 0) return;
+  for (let i = 0; i < bars; i++) {
+    const v = freqData[Math.floor(i * freqData.length / bars * 0.8)] / 255;
+    const bh = Math.max(2, v * (h - 4));
+    ctx2d.fillStyle = '#5a5a5a';
+    ctx2d.fillRect(i * (bw + gap), h - bh, bw, bh);
+    ctx2d.fillStyle = '#f0c420';
+    ctx2d.fillRect(i * (bw + gap), h - bh, bw, Math.min(2, bh));
+  }
+}
+
+/* ================== Vòng cập nhật giao diện ================== */
+function tick() {
+  requestAnimationFrame(tick);
+  drawSpectrum();
+  const d = player.duration, t = player.currentTime;
+  // Chế độ engine lặp A-B ngay trong luồng âm thanh; chế độ video kiểm ở đây
+  if (player.mode === 'element' && pointA !== null && pointB !== null && t >= pointB)
+    player.currentTime = pointA;
+  const pct = d ? Math.min(100, t / d * 100) + '%' : '0%';
+  $('played').style.width = pct;
+  $('seekthumb').style.left = pct;
+  $('btCur').textContent = fmt(t); $('btDur').textContent = fmt(d);
+  $('tiCur').textContent = fmt(t, true); $('tiDur').textContent = fmt(d, true);
+  $('btnPlay').textContent = (player.mode !== 'none' && !player.paused) ? '⏸' : '▶';
+  if (pointA !== null || pointB !== null) drawAB();
+}
+requestAnimationFrame(tick);
+
+/* ================== Sự kiện thẻ video ================== */
+video.addEventListener('loadedmetadata', () => {
+  if (player.mode !== 'element') return;
+  $('display').classList.toggle('video-mode', video.videoWidth > 0);
+  video.playbackRate = rate;
+  applyPitchToElement();
+});
+video.addEventListener('ended', () => { if (!loading && player.mode === 'element') next(); });
+video.addEventListener('error', () => {
+  if (player.mode === 'element' && current >= 0)
+    fail(playlist[current], 'trình duyệt không hỗ trợ định dạng này, hoặc file bị hỏng');
+});
+engine.onended = () => { if (!loading && player.mode === 'engine') next(); };
+
+/* ================== Điều khiển ================== */
+function togglePlay() {
+  if (loading) return;
+  if (player.mode === 'none') { current >= 0 ? playIndex(current) : openFiles(); return; }
+  player.paused ? player.play() : player.pause();
+}
+function stopAll() { player.pause(); player.currentTime = 0; osd('■ Dừng'); }
+function seekBy(sec) {
+  const d = player.duration;
+  if (!d) return;
+  player.currentTime = player.currentTime + sec;
+  osd((sec > 0 ? '≫ +' : '≪ ') + sec + 's  (' + fmt(player.currentTime) + ')');
+}
+function applyVolume() {
+  const v = muted ? 0 : volume;
+  if (engine.gain) engine.gain.gain.value = v;
+  video.volume = engine.elSrc ? 1 : v;     // nếu đã qua Web Audio thì âm lượng do gain lo
+  if (engine.elSrc) video.muted = false;
+}
+function setVolume(v, show = true) {
+  volume = Math.min(1, Math.max(0, v));
+  muted = false;
+  const pct = Math.round(volume * 100);
+  for (const el of [$('vol'), $('cpVol')]) { el.value = pct; el.style.setProperty('--fill', pct + '%'); }
+  $('btnMute').textContent = pct === 0 ? '🔇' : '🔊';
+  applyVolume();
+  saveVolume(volume);
+  if (show) osd('🔊 ' + pct + '%');
+}
+function toggleMute() {
+  muted = !muted;
+  applyVolume();
+  $('btnMute').textContent = muted ? '🔇' : '🔊';
+  osd(muted ? '🔇 Tắt tiếng' : '🔊 Bật tiếng');
+}
+function applyPitchToElement() {
+  for (const k of ['preservesPitch', 'webkitPreservesPitch', 'mozPreservesPitch'])
+    if (k in video) video[k] = preservePitch;
+}
+function setPitch(on, announce = true) {
+  preservePitch = on;
+  applyPitchToElement();
+  engine.setStretch(on);
+  savePitch(on);
+  const b = $('spPitch');
+  b.classList.toggle('on', on);
+  b.textContent = 'Giữ cao độ: ' + (on ? 'BẬT' : 'TẮT');
+  if (announce) osd(on ? 'Giữ cao độ: BẬT — giọng tự nhiên'
+                      : 'Giữ cao độ: TẮT — giọng trầm/cao theo tốc độ', 2400);
+}
+function setRate(r, announce = true) {
+  rate = Math.round(Math.min(RATE_MAX, Math.max(RATE_MIN, r)) * 10) / 10;
+  engine.setRate(rate);
+  video.playbackRate = rate;
+  applyPitchToElement();
+  const label = rate.toFixed(1) + '×';
+  $('spNow').textContent = label;
+  $('rateChip').textContent = label;
+  $('rateChip').classList.toggle('on', rate !== 1);
+  if (!announce) return;
+  // Chỉ file video mới phải dùng bộ co giãn của trình duyệt (có thể rè)
+  if (rate < 0.8 && preservePitch && player.mode === 'element')
+    osd('Tốc độ ' + label + ' · video nghe rè? Tắt “Giữ cao độ” trong ⚙', 2800);
+  else
+    osd('Tốc độ ' + label);
+}
+function toggleFull() {
+  const el = document.documentElement;
+  const isFull = document.fullscreenElement || document.webkitFullscreenElement;
+  if (isFull) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+}
+
+/* ================== Lặp A-B ================== */
+function setA() {
+  if (player.mode === 'none') { osd('⚠ Mở file trước rồi mới đặt điểm A', 2200); return; }
+  pointA = player.currentTime;
+  if (pointB !== null && pointB <= pointA) pointB = null;
+  pushLoop();
+  osd('Ⓐ Điểm A = ' + fmt(pointA, true) + ' — hãy đặt tiếp điểm B', 2200);
+  drawAB();
+}
+function setB() {
+  if (pointA === null) { osd('⚠ Chưa có điểm A — nhấn nút A (hoặc phím [ ) trước', 2500); return; }
+  const t = player.currentTime;
+  if (t <= pointA) { osd('⚠ Điểm B phải nằm SAU điểm A (' + fmt(pointA, true) + ')', 2500); return; }
+  pointB = t;
+  pushLoop();
+  osd('🔁 Đang lặp đoạn ' + fmt(pointA, true) + ' → ' + fmt(pointB, true), 2600);
+  drawAB();
+}
+function clearAB(silent) {
+  pointA = pointB = null;
+  pushLoop();
+  drawAB();
+  if (!silent) osd('Đã hủy lặp A-B');
+}
+function pushLoop() {
+  engine.setLoop(pointA === null ? -1 : pointA, pointB === null ? -1 : pointB);
+}
+function drawAB() {
+  const z = $('abzone'), d = player.duration;
+  const hasA = pointA !== null, hasB = pointB !== null;
+  const on = hasA && hasB && !!d;
+  z.style.display = on ? 'block' : 'none';
+  if (on) { z.style.left = (pointA / d * 100) + '%'; z.style.width = ((pointB - pointA) / d * 100) + '%'; }
+  $('markA').classList.toggle('show', hasA && !!d);
+  $('markB').classList.toggle('show', hasB && !!d);
+  if (hasA && d) $('markA').style.left = (pointA / d * 100) + '%';
+  if (hasB && d) $('markB').style.left = (pointB / d * 100) + '%';
+  $('abA').textContent = hasA ? fmt(pointA, true) : '--:--:--';
+  $('abB').textContent = hasB ? fmt(pointB, true) : '--:--:--';
+  $('abA').classList.toggle('set', hasA);
+  $('abB').classList.toggle('set', hasB);
+  $('abSetA').classList.toggle('active', hasA);
+  $('abSetB').classList.toggle('active', hasB);
+  $('abStatus').classList.toggle('on', on);
+  $('abStatus').textContent = on ? 'LOOP' : 'A·B';
+}
+
+/* ================== Thanh tua ================== */
+const seekwrap = $('seekwrap');
+function posToTime(e) {
+  const r = seekwrap.getBoundingClientRect();
+  return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (player.duration || 0);
+}
+seekwrap.addEventListener('pointerdown', e => {
+  if (e.button || !player.duration) return;
+  seekwrap.setPointerCapture(e.pointerId);
+  player.currentTime = posToTime(e);
+});
+seekwrap.addEventListener('pointermove', e => {
+  if (!player.duration) return;
+  if (seekwrap.hasPointerCapture(e.pointerId)) player.currentTime = posToTime(e);
+  const tip = $('seektip'), r = seekwrap.getBoundingClientRect();
+  tip.style.display = 'block';
+  tip.style.left = (e.clientX - r.left) + 'px';
+  tip.textContent = fmt(posToTime(e), true);
+});
+seekwrap.addEventListener('pointerleave', () => { $('seektip').style.display = 'none'; });
+
+/* ================== Mở file / kéo thả ================== */
+let addMode = false;
+function openFiles(add) { addMode = add === true; $('fileInput').click(); }
+function openFolder() { $('dirInput').click(); }
+$('fileInput').onchange = e => { const f = [...e.target.files]; if (f.length) setPlaylist(f, addMode); e.target.value = ''; };
+$('dirInput').onchange = e => { const f = [...e.target.files]; if (f.length) setPlaylist(f); e.target.value = ''; };
+
+async function entriesFromDrop(dt) {
+  const out = [], roots = [];
+  const items = dt.items ? [...dt.items] : [];
+  for (const it of items) {
+    if (it.kind !== 'file') continue;
+    const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
+    if (entry) roots.push(entry);
+  }
+  if (!roots.length) return [...dt.files];
+  async function walk(entry, depth = 0) {
+    if (entry.isFile) {
+      const f = await new Promise(res => entry.file(res, () => res(null)));
+      if (f) { f.aikPath = entry.fullPath.slice(1); out.push(f); }
+    } else if (entry.isDirectory && depth < 8) {
+      const reader = entry.createReader();
+      let batch;
+      do {
+        batch = await new Promise(res => reader.readEntries(res, () => res([])));
+        for (const child of batch) await walk(child, depth + 1);
+      } while (batch.length);
+    }
+  }
+  for (const r of roots) await walk(r);
+  return out;
+}
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('display').classList.add('dropping'); });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('dragleave', e => {
+  e.preventDefault();
+  if (--dragDepth <= 0) { dragDepth = 0; $('display').classList.remove('dropping'); }
+});
+window.addEventListener('drop', async e => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('display').classList.remove('dropping');
+  const append = !!e.target.closest('#plpanel');   // thả vào bảng Playlist: nối thêm; thả chỗ khác: mở mới
+  const files = await entriesFromDrop(e.dataTransfer);
+  if (files.length) setPlaylist(files, append);
+});
+
+/* ================== Bảng nổi ================== */
+for (const head of document.querySelectorAll('.phead')) {
+  const panel = $(head.dataset.drag);
+  head.addEventListener('mousedown', e => {
+    if (e.target.closest('button')) return;
+    const sx = e.clientX - panel.offsetLeft, sy = e.clientY - panel.offsetTop;
+    const move = ev => {
+      panel.style.left = Math.max(0, Math.min(window.innerWidth - 80, ev.clientX - sx)) + 'px';
+      panel.style.top = Math.max(0, Math.min(window.innerHeight - 40, ev.clientY - sy)) + 'px';
+      panel.style.right = 'auto';
+    };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+  });
+}
+for (const b of document.querySelectorAll('[data-close]'))
+  b.onclick = () => $(b.dataset.close).classList.remove('open');
+const togglePanel = id => $(id).classList.toggle('open');
+for (const t of document.querySelectorAll('#cp-tabs .tab')) {
+  t.onclick = () => {
+    document.querySelectorAll('#cp-tabs .tab').forEach(x => x.classList.toggle('active', x === t));
+    document.querySelectorAll('.cp-body').forEach(b => b.classList.toggle('active', b.dataset.body === t.dataset.tab));
+  };
+}
+
+/* ================== Gán nút ================== */
+$('plAdd').onclick = () => openFiles(true);
+$('tbFile').onclick = openFiles;
+$('tbFolder').onclick = openFolder;
+$('btnPlay').onclick = togglePlay;
+$('btnStop').onclick = stopAll;
+$('btnPrev').onclick = prev;
+$('btnNext').onclick = next;
+$('btnOpen').onclick = openFiles;
+$('btnMute').onclick = toggleMute;
+$('vol').oninput = e => setVolume(e.target.value / 100, false);
+$('cpVol').oninput = e => setVolume(e.target.value / 100, false);
+$('cpMute').onclick = toggleMute;
+$('btnList').onclick = () => togglePanel('plpanel');
+$('btnCtl').onclick = () => togglePanel('cpanel');
+$('btnMenu').onclick = toggleFull;
+$('skB30').onclick = () => seekBy(-30); $('skB5').onclick = () => seekBy(-5);
+$('skF5').onclick = () => seekBy(5);    $('skF30').onclick = () => seekBy(30);
+$('spSlow').onclick = () => setRate(rate - RATE_STEP);
+$('spFast').onclick = () => setRate(rate + RATE_STEP);
+$('spDef').onclick = () => setRate(1);
+$('spPitch').onclick = () => setPitch(!preservePitch);
+$('rateChip').onclick = () => setRate(1);
+$('abSetA').onclick = setA; $('abSetB').onclick = setB; $('abUndo').onclick = () => clearAB();
+$('mRepeat').onclick = () => { repeatAll = !repeatAll; $('mRepeat').classList.toggle('active', repeatAll); osd(repeatAll ? '🔁 Lặp danh sách' : 'Tắt lặp danh sách'); };
+$('mShuffle').onclick = () => { shuffle = !shuffle; $('mShuffle').classList.toggle('active', shuffle); osd(shuffle ? '🔀 Phát ngẫu nhiên' : 'Tắt ngẫu nhiên'); };
+$('mRepeat').classList.add('active');
+$('audioView').addEventListener('click', e => { if (!e.target.closest('button')) togglePlay(); });
+video.addEventListener('click', togglePlay);
+video.addEventListener('dblclick', toggleFull);
+
+/* ================== Phím tắt ================== */
+window.addEventListener('keydown', e => {
+  const arrow = e.key.startsWith('Arrow');
+  // Cmd+C, Cmd+D, Cmd+L... là phím của macOS/trình duyệt; app chỉ dùng Cmd với phím mũi tên
+  if ((e.metaKey || e.ctrlKey || e.altKey) && !arrow) return;
+  if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
+  if (e.repeat && !arrow) return;
+  const step = (e.ctrlKey || e.metaKey) ? 30 : e.shiftKey ? 60 : 5;
+  // Bộ gõ tiếng Việt biến [ ] thành ơ ư: khi đó lấy theo vị trí phím
+  const byCode = { BracketLeft: '[', BracketRight: ']', Backslash: '\\' }[e.code] || e.code.replace('Key', '').toLowerCase();
+  switch (/^[!-~]$/.test(e.key) ? e.key.toLowerCase() : e.key.length === 1 && e.key !== ' ' || e.key === 'Process' || e.key === 'Dead' ? byCode : e.key) {
+    case ' ': e.preventDefault(); togglePlay(); break;
+    case 'ArrowRight': e.preventDefault(); seekBy(step); break;
+    case 'ArrowLeft': e.preventDefault(); seekBy(-step); break;
+    case 'ArrowUp': e.preventDefault(); setVolume(volume + 0.05); break;
+    case 'ArrowDown': e.preventDefault(); setVolume(volume - 0.05); break;
+    case '[': setA(); break;
+    case ']': setB(); break;
+    case '\\': clearAB(); break;
+    case 'Enter': case 'f': toggleFull(); break;
+    case 'Escape':
+      if (document.fullscreenElement || document.webkitFullscreenElement) toggleFull(); break;
+    case 'm': toggleMute(); break;
+    case 'o': openFiles(); break;
+    case 'd': openFolder(); break;
+    case 'l': togglePanel('plpanel'); break;
+    case 'p': togglePanel('cpanel'); break;
+    case 'PageDown': case 'n': next(); break;
+    case 'PageUp': case 'b': prev(); break;
+    case 'c': setRate(rate + RATE_STEP); break;
+    case 'x': setRate(rate - RATE_STEP); break;
+    case 'z': setRate(1); break;
+    case 'v': setPitch(!preservePitch); break;
+  }
+});
+// Bấm chuột xong thì trả tiêu điểm, để Space/Enter không bấm lại nút cũ
+window.addEventListener('click', e => { if (e.detail && document.activeElement) document.activeElement.blur(); });
+// Safari chỉ cho phát tiếng nếu AudioContext được tạo/đánh thức ngay trong một thao tác của người dùng
+for (const ev of ['pointerdown', 'keydown'])
+  window.addEventListener(ev, () => { engine.ensure(); if (player.mode === 'none') engine.resume(); }, true);
+
+/* ================== Khởi động ================== */
+setVolume(loadVolume(), false);
+setPitch(preservePitch, false);
+setRate(1, false);
+drawAB();
+renderPlaylist();
+updateEngineBadge();
+</script>
+</body>
+</html>
