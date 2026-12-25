@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+.notes/
+# Tài liệu của lớp: không đưa lên GitHub
+/B*I */
+*.pptx
+*.pdf

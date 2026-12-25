@@ -1,0 +1,44 @@
+{
+  "name": "aikplayer",
+  "productName": "AikPlayer",
+  "version": "1.0.0",
+  "description": "PotPlayer-style media player for macOS (and Windows/Linux)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --universal --publish never",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "au.wealthx.aikplayer",
+    "productName": "AikPlayer",
+    "mac": {
+      "category": "public.app-category.music",
+      "target": [
+        "dmg"
+      ],
+      "identity": null,
+      "icon": "build/icon.png"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "AikPlayer.html"
+    ],
+    "dmg": {
+      "title": "AikPlayer"
+    },
+    "artifactName": "AikPlayer-${version}-${arch}.${ext}",
+    "afterPack": "scripts/adhoc-sign.js"
+  },
+  "private": true
+}
