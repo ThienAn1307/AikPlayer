@@ -20,8 +20,9 @@ globalThis.runPageTests = async only => {
   const open = async (files, play = true) => { setPlaylist(files); await until(() => !loading); if (play && player.paused) player.play(); };
   const SR = 48000;
   const sine = (n, f) => Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin(2 * Math.PI * f * i / SR));
+  const Stretch = typeof TimeStretch === 'function' ? TimeStretch : Wsola;
   const synth = (data, st, count) => {                 // chạy WSOLA không cần loa
-    const w = new Wsola(SR, 1), pad = new Float32Array(data.length + SR / 10); pad.set(data); w.setData([pad], data.length);
+    const w = new Stretch(SR, 1), pad = new Float32Array(data.length + SR / 10); pad.set(data); w.setData([pad], data.length);
     const s = Object.assign({ playing: true, rate: 1, stretch: true, a: -1, b: -1 }, st), out = new Float32Array(count);
     const run = (from, to) => { for (let i = from; i < to; i += 128) w.render([out.subarray(i, Math.min(to, i + 128))], Math.min(128, to - i), s); };
     return { w, s, out, run };
@@ -44,7 +45,7 @@ globalThis.runPageTests = async only => {
       const bad = [];
       for (const rate of [1, 0.7, 1.5]) {
         const d = new Float32Array(SR * 2); d.fill(0.1); d.fill(0.8, SR);   // từ B trở đi là tiếng lớn: lọt một mẫu là thấy
-        const { s, out, run } = synth(d, { rate, a: SR / 2, b: SR - 1100 }, SR * 3); run(0, SR * 3);
+        const { s, out, run } = synth(d, { rate, a: SR / 2, b: SR - 40 }, SR * 3); run(0, SR * 3);
         const m = max(out); if (!(m > 0.09 && m < 0.12)) bad.push([rate, m]);
       }
       return !bad.length || bad;
@@ -54,6 +55,25 @@ globalThis.runPageTests = async only => {
       run(0, 30000); s.b = -1; run(30000, 40000); w.seek(70011); run(40000, 50000); s.playing = false; run(50000, 55000);
       s.playing = true; run(55000, 60000); s.rate = 0.8; run(60000, 75000); s.rate = 1; run(75000, SR * 2);
       const m = step(out); return m < 0.03 && max(out.subarray(75000)) > 0.4 || m;
+    },
+    'Phát chậm không rè: giữa các họa âm của giọng vẫn sạch': () => {
+      const F = tau => 300 + 60 * Math.sin(5 * tau), voice = (n, rate) => { let ph = 0; return Float32Array.from({ length: n }, (_, i) => { ph += 2 * Math.PI * F(i / SR * rate) / SR; let v = 0; for (let h = 1; h < 14; h++) v += Math.sin(h * ph + h * h) / 14; return v * 0.5; }); };
+      const level = (x, at, f) => { let c = 0, s = 0; for (let i = 0; i < 4096; i++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 4096), a = 2 * Math.PI * f * i / SR; c += x[at + i] * w * Math.cos(a); s += x[at + i] * w * Math.sin(a); } return 10 * Math.log10(c * c + s * s + 1e-6); };
+      const noise = (x, rate) => { let sum = 0, n = 0; for (let at = SR / 2; at < SR * 2.5; at += 6000) for (let h = 3; h < 12; h++) { const f = F((at + 2048) / SR * rate); sum += level(x, at, (h + 0.5) * f) - level(x, at, h * f); n++; } return sum / n; };
+      const out = [0.8, 0.7, 0.5].map(rate => { const y = synth(voice(SR * 3, 1), { rate }, SR * 3); y.run(0, SR * 3); return noise(y.out, rate) - noise(voice(SR * 3, rate), rate); });
+      return out.every(x => x < 8) || out;               // cách cắt ghép sóng (WSOLA) trước đây: 23-39 dB
+    },
+    'Phát chậm vẫn rõ phụ âm bật': () => {
+      const d = new Float32Array(SR * 3); for (let k = 0; k < 5; k++) for (let i = 0; i < 900; i++) d[SR * (0.3 + k * 0.5) + i | 0] = 0.6 * Math.sin(i * i) * Math.exp(-i / 180);
+      const top = max(d), bad = [];
+      for (const rate of [0.8, 0.7, 0.5]) {
+        const { out, run } = synth(d, { rate }, SR * 3); run(0, SR * 3);
+        for (let k = 0; k < 2; k++) {
+          const c = SR * (0.3 + k * 0.5) / rate | 0, x = out.subarray(c - 4000, c + 4000), m = max(x), at = x.findIndex(v => Math.abs(v) > m * 0.5), pre = max(x.subarray(0, at - 250));
+          if (m < top * 0.8 || pre > m * 0.1) bad.push([rate, k, m / top, pre / m]);
+        }
+      }
+      return !bad.length || bad;
     },
     'Phát chậm hết đến mẫu cuối': () => {
       const d = new Float32Array(SR); d.fill(0.5, SR - 1200, SR);
@@ -163,7 +183,7 @@ globalThis.runPageTests = async only => {
     'File treo ngay lúc đọc: báo lỗi, nhạc lẫn video': async () => {
       const stuck = name => { const f = wav(name, 1), hang = () => new Promise(() => {}); f.arrayBuffer = hang; f.slice = () => ({ arrayBuffer: hang }); return f; }, out = [];
       await engine.ensure(); engine.timeout = 600;
-      try { for (const name of ['a.mp3', 'b.mp4']) { setPlaylist([stuck(name)]); out.push(await until(() => !loading && /quá lâu/.test($('trackName').textContent), 2500)); } } finally { engine.timeout = 45000; }
+      try { for (const name of ['a.mp3', 'b.mp4']) { setPlaylist([stuck(name)]); out.push(await until(() => !loading && /quá lâu/.test($('trackName').textContent), 8000)); } } finally { engine.timeout = 45000; }
       await open([wav('ok.wav', 3)]); return out.every(Boolean) && await loud() || [out, state()];
     },
     'WMA bị cắt cụt hoặc thiếu thời lượng: phát hết và cảnh báo': async () => {

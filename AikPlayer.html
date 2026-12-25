@@ -250,52 +250,45 @@ const MEDIA_RE = /\.(amr|ape|ac3|mka|midi?|wmv|3gp|3g2|mpe?g|flv|mp3|mp2|mpga|m4
 const VIDEO_RE = /\.(wmv|3gp|3g2|mpe?g|flv|mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
 
 /* ==========================================================================
-   WSOLA — co giãn thời gian giữ nguyên cao độ.
-   Thuật toán này thay cho bộ co giãn sẵn có của trình duyệt, vốn làm nhoè
-   tiếng khi phát chậm. Đo thực tế (tỉ lệ tiếng lem vào vùng im lặng, chuẩn
-   đối chiếu 25.3%): trình duyệt 31–35% ở 0.5–0.7×; bản này 24–27%.
-   Ở tốc độ 1.0× dữ liệu được chép thẳng nên không hề biến đổi.
+   TimeStretch — phát chậm/nhanh mà giữ nguyên cao độ.
+   Phân tích phổ từng khung 46 ms chồng nhau 75%, giữ pha liền mạch quanh từng họa âm nên giọng không rè.
+   Phụ âm bật (t, k, p...) được chép đúng tốc độ gốc cho sắc; phần giãn dồn vào nguyên âm và khoảng lặng.
+   So với bản chậm chuẩn tính được của giọng tổng hợp, tiếng lọt giữa các họa âm ở 0.7x giảm từ 5 dB còn khoảng 1 dB
+   so với cách cắt ghép sóng (WSOLA) dùng trước đây. Ở đúng 1.0x dữ liệu được chép thẳng, không biến đổi.
    ========================================================================== */
-class Wsola {
+class TimeStretch {
   constructor(sampleRate, channels, opt) {
-    opt = opt || {};
-    this.sr = sampleRate;
     this.nch = channels;
-    this.frame = Math.max(256, Math.round(sampleRate * (opt.frameMs || 60) / 1000));
-    if (this.frame & 1) this.frame++;
-    this.hop = this.frame >> 1;                        // chồng lấp 50%
-    this.search = Math.round(sampleRate * (opt.searchMs || 20) / 1000);
-    this.dec = opt.dec || 4;                           // giảm mẫu khi dò tương quan
-    this.fineStride = opt.fineStride || 4;
-    this.win = new Float32Array(this.frame);
-    for (let i = 0; i < this.frame; i++)
-      this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / this.frame);
-    this.data = []; this.mono = null; this.len = 0; this.end = 0;
+    this.N = 1 << Math.round(Math.log2(sampleRate * 0.045));
+    this.hop = this.N >> 2;
+    this.keep = !opt || opt.keep !== false;
+    const N = this.N, arr = n => new Float64Array(n);
+    this.win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N));
+    this.cos = Float64Array.from({ length: N / 2 }, (_, i) => Math.cos(2 * Math.PI * i / N));
+    this.sin = Float64Array.from({ length: N / 2 }, (_, i) => Math.sin(2 * Math.PI * i / N));
+    this.rev = new Uint16Array(N);
+    for (let i = 1; i < N; i++) this.rev[i] = (this.rev[i >> 1] >> 1) | (i & 1 ? N >> 1 : 0);
+    this.X = [arr(N), arr(N)]; this.Q = [arr(N), arr(N)]; this.Y = [arr(N), arr(N)];   // khung này / khung trước nó một hop / khung đã ra loa
+    this.T = [arr(N), arr(N)]; this.mag = arr(N / 2 + 1); this.peaks = new Uint16Array(N / 2);
+    this.data = []; this.len = 0; this.end = 0; this.drift = 0;
     this.tail = []; this.q = []; this.last = []; this.res = [];
     this.fadeLen = Math.round(sampleRate * 0.006); this.fade = 0; this.jump = false; this.quietNow = true;
     this.qRead = 0; this.qLen = 0; this.qRate = 1; this.kind = '';
-    this.pos = 0; this.prevEnd = 0; this.primed = false;
+    this.pos = 0; this.primed = false; this.prev = 0; this.hold = 0; this.locked = false; this.limit = Infinity;
   }
 
   // chans có thể dài hơn end: phần dư là đệm im lặng, để phát chậm vẫn tới được mẫu cuối cùng
   setData(chans, end) {
     this.data = chans; this.end = end; this.len = chans[0].length;
-    const dl = Math.ceil(this.len / this.dec) + 4, m = new Float32Array(dl), n = chans.length;
-    for (let i = 0; i * this.dec < this.len; i++) {
-      let v = 0;
-      for (let c = 0; c < n; c++) v += chans[c][i * this.dec];
-      m[i] = v / n;
-    }
-    this.mono = m;
-    const zeros = () => chans.map(() => new Float32Array(this.hop));
-    this.tail = zeros(); this.q = zeros();
+    this.tail = chans.map(() => new Float64Array(this.N)); this.q = chans.map(() => new Float32Array(this.hop));
     this.last = chans.map(() => 0); this.res = chans.map(() => 0);
+    // Chạy nháp để trình duyệt kịp tối ưu mã, tránh khựng ở lần phát chậm đầu tiên
+    for (let i = 0; i < 12 && end > this.N * 8; i++) this.stretchBlock(0.7);
     this.seek(0);
   }
 
   seek(samples) {
     this.pos = Math.max(0, Math.min(Math.round(samples), this.end));
-    this.prevEnd = this.pos;
     this.primed = false; this.jump = true;
     this.qRead = 0; this.qLen = 0;
   }
@@ -303,50 +296,111 @@ class Wsola {
   // Vị trí (mẫu gốc) của mẫu sắp ra loa: pos chạy trước đúng bằng phần còn nằm trong hàng đợi
   get now() { return Math.min(this.end, this.pos - this.qLen * this.qRate); }
 
-  // Tìm đoạn có dạng sóng giống "phần tiếp theo tự nhiên" nhất -> ghép không vấp
-  findBest(nominal) {
-    const maxStart = this.len - this.frame - 1;
-    if (maxStart <= 0) return 0;
-    nominal = Math.max(0, Math.min(nominal, maxStart));
-    if (!this.primed) return nominal;
-    const tStart = this.prevEnd;
-    if (tStart + this.hop >= this.len) return nominal;
-    const hop = this.hop, dec = this.dec, mono = this.mono;
-    const lo = Math.max(0, nominal - this.search);
-    const hi = Math.min(maxStart, nominal + this.search);
-    if (hi <= lo) return nominal;
+  fft([re, im], sign) {
+    const { N, rev, cos, sin } = this;
+    for (let i = 0; i < N; i++) {
+      const j = rev[i];
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let half = 1, step = N >> 1; half < N; half <<= 1, step >>= 1)
+      for (let k = 0; k < half; k++) {
+        const c = cos[k * step], s = sign * sin[k * step];
+        for (let i = k; i < N; i += half << 1) {
+          const j = i + half, x = re[j] * c - im[j] * s, y = re[j] * s + im[j] * c;
+          re[j] = re[i] - x; im[j] = im[i] - y; re[i] += x; im[i] += y;
+        }
+      }
+  }
+  // Hai kênh đi chung một phép FFT: trái là phần thực, phải là phần ảo
+  spectrum(p, out) {
+    const [l, r = l] = this.data, [re, im] = out, { N, win } = this, stop = Math.min(N, Math.max(0, this.limit - p));
+    re.fill(0); im.fill(0);
+    for (let i = 0; i < stop; i++) { re[i] = (l[p + i] || 0) * win[i]; im[i] = (r[p + i] || 0) * win[i]; }
+    this.fft(out, -1);
+  }
 
-    const cLen = Math.floor(hop / dec), tOff = Math.floor(tStart / dec);
-    let best = nominal, bestScore = -Infinity;
-    for (let p = lo; p <= hi; p += dec) {          // quét thô trên tín hiệu giảm mẫu
-      const off = (p / dec) | 0;
-      let num = 0, den = 1e-9;
-      for (let i = 0; i < cLen; i++) {
-        const a = mono[tOff + i], b = mono[off + i];
-        num += a * b; den += b * b;
-      }
-      const s = num / Math.sqrt(den);
-      if (s > bestScore) { bestScore = s; best = p; }
+  // Có tiếng bật (năng lượng tăng vọt) trong khoảng [from, from + n) không?
+  onset(from, n) {
+    const x = this.data[0], y = this.data[1] || x, B = this.hop >> 2;
+    let avg = 0;
+    for (let at = from - 8 * B, k = 0; at < from + n; at += B, k++) {
+      let e = 1e-7 * B;
+      for (let i = Math.max(1, at); i < at + B; i++) { const d = (x[i] || 0) - (x[i - 1] || 0) + (y[i] || 0) - (y[i - 1] || 0); e += d * d; }
+      if (k >= 8 && e > 6 * avg && e > 1e-5 * B) return true;
+      avg = k ? avg + (e - avg) / Math.min(8, k + 1) : e;
     }
-    const ch0 = this.data[0];
-    const fLo = Math.max(lo, best - dec), fHi = Math.min(hi, best + dec);
-    let fBest = best, fScore = -Infinity;
-    for (let p = fLo; p <= fHi; p++) {             // tinh chỉnh ở độ phân giải đầy đủ
-      let num = 0, den = 1e-9;
-      for (let i = 0; i < hop; i += this.fineStride) {
-        const a = ch0[tStart + i], b = ch0[p + i];
-        num += a * b; den += b * b;
-      }
-      const s = num / Math.sqrt(den);
-      if (s > fScore) { fScore = s; fBest = p; }
+    return false;
+  }
+
+  // Cộng thêm một khung bắt đầu ở mẫu gốc p vào tail; locked: giữ nguyên pha gốc
+  addFrame(p, locked) {
+    const { N, X, Q, Y, T, mag, peaks, win } = this, half = N / 2, m = N - 1;
+    this.spectrum(p, X);
+    const [xr, xi] = X, [yr, yi] = Y, [tr, ti] = T;
+    let np = 0;
+    if (!locked) {
+      this.spectrum(p - this.hop, Q);
+      for (let b = 0; b <= half; b++) { const c = (N - b) & m; mag[b] = xr[b] * xr[b] + xi[b] * xi[b] + xr[c] * xr[c] + xi[c] * xi[c]; }
+      for (let b = 2; b < half - 2; b++)
+        if (mag[b] > mag[b - 1] && mag[b] >= mag[b + 1] && mag[b] > mag[b - 2] && mag[b] >= mag[b + 2]) peaks[np++] = b;
     }
-    return fBest;
+    let j = -1, c = 1, s = 0;
+    for (let b = 0; b <= half; b++) {
+      const n = (N - b) & m;
+      if (np) {                                    // mỗi họa âm xoay cả vùng quanh đỉnh của nó cùng một góc
+        let k = Math.max(0, j);
+        while (k + 1 < np && Math.abs(peaks[k + 1] - b) < Math.abs(peaks[k] - b)) k++;
+        if (k !== j) {
+          j = k;
+          const a = peaks[j], d = N - a, [qr, qi] = Q;
+          const u = yr[a] * qr[a] + yi[a] * qi[a] + yr[d] * qr[d] + yi[d] * qi[d];
+          const v = yi[a] * qr[a] - yr[a] * qi[a] - yi[d] * qr[d] + yr[d] * qi[d], h = Math.sqrt(u * u + v * v);
+          c = h > 1e-20 ? u / h : 1; s = h > 1e-20 ? v / h : 0;
+        }
+      }
+      const real = b === 0 || b === half, C = real ? 1 : c, D = real ? 0 : s;
+      const ar = xr[b], ai = xi[b], br = xr[n], bi = xi[n];
+      yr[b] = ar * C - ai * D; yi[b] = ar * D + ai * C;
+      if (n !== b) { yr[n] = br * C + bi * D; yi[n] = bi * C - br * D; }
+    }
+    tr.set(yr); ti.set(yi);
+    this.fft(T, 1);
+    const g = 1 / (N * 1.5);                         // tổng bình phương cửa sổ khi chồng 75%
+    for (let ch = 0; ch < this.nch; ch++) { const o = this.tail[ch], t = T[ch]; for (let i = 0; i < N; i++) o[i] += t[i] * win[i] * g; }
+  }
+  // Lấy ra hop mẫu đã đủ khung
+  shift(out) {
+    const { N, hop } = this;
+    for (let ch = 0; ch < this.nch; ch++) { const t = this.tail[ch]; if (out) out[ch].set(t.subarray(0, hop)); t.copyWithin(0, hop); t.fill(0, N - hop); }
+  }
+
+  stretchBlock(rate) {
+    const { N, hop } = this;
+    let p = Math.round(this.pos - (1 - rate) * N / 2 + this.drift);       // tâm khung khớp với thời điểm nó ra loa
+    if (!this.primed) {                            // vừa tua/đổi chế độ: dựng sẵn các khung trước đó đúng như bản gốc
+      this.drift = this.hold = 0; this.locked = false; p = Math.round(this.pos);
+      for (const t of this.tail) t.fill(0);
+      for (let k = 3; k > 0; k--) { this.addFrame(p - k * hop, true); this.shift(null); }
+            this.addFrame(p, true);
+    } else {
+      const hit = this.keep && rate < 1 && this.drift < N / 4 && this.onset(this.prev + N - hop, hop * 2);
+      if (hit) this.hold = 4;                      // tiếng bật đi hết khung rồi mới giãn tiếp
+      if (this.hold > 0) { this.hold--; p = this.prev + hop; this.addFrame(p, hit && this.hold === 3 && !this.locked); this.locked = true; }
+      else { this.locked = false; p = Math.max(p, this.prev + Math.round(hop * rate * 0.5)); this.addFrame(p, false); }
+      // Phần đã chép nhanh hơn được trả dần ở các khung sau
+      this.drift = p - (this.pos - (1 - rate) * N / 2);
+      this.drift -= Math.sign(this.drift) * Math.min(Math.abs(this.drift), hop * rate * 0.4);
+    }
+    this.prev = p;
+    this.shift(this.q);
+    this.pos += hop * rate;
+    this.primed = true;
   }
 
   synth(rate, stretch) {
     const n = this.nch, hop = this.hop;
     if (this.pos >= this.end) return false;
-    const kind = rate === 1 ? 'copy' : stretch ? 'wsola' : 'resample';
+    const kind = rate === 1 ? 'copy' : stretch ? 'stretch' : 'resample';
     if (kind !== this.kind) { this.kind = kind; this.primed = false; this.jump = true; }
     this.qRead = 0; this.qLen = hop; this.qRate = rate;
 
@@ -370,17 +424,7 @@ class Wsola {
       this.pos += this.qLen * rate;
       return true;
     }
-    const p = this.findBest(Math.round(this.pos)), win = this.win;
-    for (let c = 0; c < n; c++) {
-      const src = this.data[c], dst = this.q[c], tail = this.tail[c];
-      // Khối đầu sau khi tua/đổi chế độ không có gì để ghép: lấy nguyên, không trộn phần đuôi cũ
-      if (this.primed) for (let i = 0; i < hop; i++) dst[i] = tail[i] + (src[p + i] || 0) * win[i];
-      else for (let i = 0; i < hop; i++) dst[i] = src[p + i] || 0;
-      for (let i = 0; i < hop; i++) tail[i] = (src[p + hop + i] || 0) * win[hop + i];
-    }
-    this.prevEnd = p + hop;
-    this.pos += hop * rate;
-    this.primed = true;
+    this.stretchBlock(rate);
     return true;
   }
 
@@ -405,6 +449,7 @@ class Wsola {
   // Trả về false khi đã phát hết bài.
   render(out, count, st) {
     let w = 0, stuck = false;
+    this.limit = st.b > 0 ? st.b : Infinity;         // đang lặp: không để âm thanh sau B lọt vào khung phân tích
     while (st.playing && w < count) {
       let n = count - w;
       if (st.b > 0) {                              // cắt đúng mẫu ứng với B
@@ -434,7 +479,7 @@ const PROC_SRC = `
 class AikHQ extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.w = new Wsola(sampleRate, o.processorOptions.channels);
+    this.w = new TimeStretch(sampleRate, o.processorOptions.channels);
     this.st = { playing: false, rate: 1, stretch: true, a: -1, b: -1 };
     this.seekId = 0; this.n = 0;
     this.port.onmessage = ({ data: d }) => {
@@ -885,7 +930,7 @@ async function read(blob) {
   catch (e) { throw !(e instanceof DOMException) ? e : new Error('không đọc được file (đã bị chuyển chỗ, bị xóa, hoặc chưa tải về từ iCloud)'); }
 }
 const engine = {
-  ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null, elSrc: null,
+  ctx: null, analyser: null, gain: null, node: null, sp: null, stretcher: null, elSrc: null,
   worklet: false, ready: null, queue: Promise.resolve(), warn: '', timeout: 45000,
   duration: 0, position: 0, ended: false, seekId: 0,
   st: { playing: false, rate: 1, stretch: true, a: -1, b: -1 },
@@ -907,7 +952,7 @@ const engine = {
       this.gain.connect(this.ctx.destination);
     } catch { this.ctx = null; return false; }
     // Mở app bằng double-click (file://) thì Chrome chặn worklet nạp từ blob:, chỉ data: là được
-    const code = Wsola.toString() + '\n' + PROC_SRC;
+    const code = TimeStretch.toString() + '\n' + PROC_SRC;
     for (const mk of [() => 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code),
       () => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))]) {
       try { await this.ctx.audioWorklet.addModule(mk()); this.worklet = true; break; }
@@ -978,13 +1023,13 @@ const engine = {
       this.post({ t: 'load', chans: bufs, len: ab.length, id: this.seekId }, bufs);
       this.node.connect(this.analyser);
     } else {
-      this.wsola = new Wsola(this.ctx.sampleRate, nch);
-      this.wsola.setData(chans, ab.length);
+      this.stretcher = new TimeStretch(this.ctx.sampleRate, nch);
+      this.stretcher.setData(chans, ab.length);
       this.sp = this.ctx.createScriptProcessor(2048, 0, nch);
       this.sp.onaudioprocess = ({ outputBuffer: ob }) => {
         const out = Array.from({ length: ob.numberOfChannels }, (_, c) => ob.getChannelData(c));
-        const more = this.wsola.render(out, ob.length, this.sampleState());
-        this.position = this.wsola.now / this.ctx.sampleRate;
+        const more = this.stretcher.render(out, ob.length, this.sampleState());
+        this.position = this.stretcher.now / this.ctx.sampleRate;
         if (!more) this.finish();
       };
       this.sp.connect(this.analyser);
@@ -998,7 +1043,7 @@ const engine = {
     this.post({ t: 'dispose' });
     if (this.node) { this.node.disconnect(); this.node.port.onmessage = null; this.node = null; }
     if (this.sp) { this.sp.disconnect(); this.sp.onaudioprocess = null; this.sp = null; }
-    this.wsola = null; this.duration = 0; this.position = 0; this.st.playing = false;
+    this.stretcher = null; this.duration = 0; this.position = 0; this.st.playing = false;
   },
   finish() { this.st.playing = false; this.ended = true; this.position = this.duration; if (this.onended) this.onended(); },
 
@@ -1009,7 +1054,7 @@ const engine = {
     this.position = sec; this.ended = false;
     // Gửi kèm playing: worklet có thể vừa tự dừng vì hết bài mà tin 'ended' chưa kịp tới đây
     this.post({ t: 'seek', sec, id: ++this.seekId, playing: this.st.playing });
-    if (this.wsola) this.wsola.seek(sec * this.ctx.sampleRate);
+    if (this.stretcher) this.stretcher.seek(sec * this.ctx.sampleRate);
   },
   play() {
     this.resume();

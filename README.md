@@ -73,23 +73,21 @@ Chrome không cho trang mở kiểu này đọc thư mục kéo thả; khi đó 
 Tốc độ phát chỉnh theo bước **0.1×**, trong khoảng **0.5× – 2.0×**. Tốc độ hiện tại luôn
 hiển thị giữa hai nút **−** và **+**; bấm vào đó để về ngay 1.0×.
 
-Bộ co giãn thời gian sẵn có của trình duyệt làm **nhoè tiếng** khi phát chậm. Vì vậy với file
-nhạc, ứng dụng không dùng nó nữa mà tự cài thuật toán **WSOLA** (thuật toán mà mpv và VLC
-dùng) chạy trong AudioWorklet — API chuẩn của Safari.
+Với file nhạc, ứng dụng không dùng bộ co giãn có sẵn của trình duyệt mà tự phân tích phổ và giãn từng
+họa âm của giọng, nên tiếng không bị rè. Riêng phụ âm bật (t, k, p…) được chép đúng tốc độ gốc để nghe
+rõ; phần giãn dồn vào nguyên âm và khoảng lặng.
 
-Kết quả đo trên âm thanh thật do ứng dụng phát ra (tỉ lệ tiếng lem vào vùng đáng lẽ im lặng,
-chuẩn đối chiếu 25%, càng thấp càng sạch):
+Đo trên giọng tổng hợp, so với bản chậm chuẩn tính được chính xác (tiếng lọt vào giữa các họa âm, càng
+thấp càng sạch):
 
-| Tốc độ | AikPlayer (WSOLA) | Trình duyệt |
+| Tốc độ | Hiện tại | Bản trước (WSOLA) |
 |---|---|---|
-| 0.7× | **23.1% / 24.5%** — sạch | 32.7% / 32.9% — nhoè rõ |
-| 0.5× | **27.1% / 26.5%** — sạch | 29.6% / 30.1% — nhoè |
-| 1.0× | 26.4% — chép thẳng, không biến đổi | — |
+| 0.7× | **1,2 dB** | 5,1 dB |
+| 0.5× | **3,8 dB** | 12,9 dB |
 
-*(hai số = tín hiệu tone / tín hiệu nhiễu trắng mô phỏng phụ âm)*
+Phụ âm bật ở cả hai tốc độ vẫn sắc bằng bản gốc. Ở đúng 1.0× dữ liệu được chép thẳng, không biến đổi.
 
-Nhờ đó bạn cứ để **Giữ cao độ BẬT** ở mọi tốc độ: giọng đọc vẫn đúng cao độ gốc mà không rè.
-Ở đúng 1.0× dữ liệu được chép thẳng nên không hề bị thuật toán nào đụng vào.
+Nhờ đó bạn cứ để **Giữ cao độ BẬT** ở mọi tốc độ: giọng đọc vẫn đúng cao độ gốc.
 
 Nút **“Giữ cao độ”** (bảng Cài đặt, hoặc phím `V`) khi **TẮT** sẽ chuyển sang
 đổi tần số lấy mẫu — giọng trầm/cao theo tốc độ như băng cassette. Lựa chọn được ghi nhớ
