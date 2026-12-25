@@ -349,39 +349,38 @@ class Wsola {
     this.win = new Float32Array(this.frame);
     for (let i = 0; i < this.frame; i++)
       this.win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / this.frame);
-    this.data = []; this.mono = null; this.len = 0;
-    this.tail = []; this.q = [];
-    this.qRead = 0; this.qLen = 0;
+    this.data = []; this.mono = null; this.len = 0; this.end = 0;
+    this.tail = []; this.q = []; this.last = []; this.res = [];
+    this.fadeLen = Math.round(sampleRate * 0.006); this.fade = 0; this.jump = false; this.quietNow = true;
+    this.qRead = 0; this.qLen = 0; this.qRate = 1; this.kind = '';
     this.pos = 0; this.prevEnd = 0; this.primed = false;
   }
 
-  setData(chans, len) {
-    this.data = chans; this.len = len;
-    const dl = Math.ceil(len / this.dec) + 4;
-    const m = new Float32Array(dl), n = chans.length;
-    for (let i = 0; i < dl; i++) {
-      const s = i * this.dec;
-      if (s >= len) break;
+  // chans có thể dài hơn end: phần dư là đệm im lặng, để phát chậm vẫn tới được mẫu cuối cùng
+  setData(chans, end) {
+    this.data = chans; this.end = end; this.len = chans[0].length;
+    const dl = Math.ceil(this.len / this.dec) + 4, m = new Float32Array(dl), n = chans.length;
+    for (let i = 0; i * this.dec < this.len; i++) {
       let v = 0;
-      for (let c = 0; c < n; c++) v += chans[c][s];
+      for (let c = 0; c < n; c++) v += chans[c][i * this.dec];
       m[i] = v / n;
     }
     this.mono = m;
-    this.tail = []; this.q = [];
-    for (let c = 0; c < n; c++) {
-      this.tail.push(new Float32Array(this.hop));
-      this.q.push(new Float32Array(this.hop));
-    }
+    const zeros = () => chans.map(() => new Float32Array(this.hop));
+    this.tail = zeros(); this.q = zeros();
+    this.last = chans.map(() => 0); this.res = chans.map(() => 0);
     this.seek(0);
   }
 
   seek(samples) {
-    this.pos = Math.max(0, Math.min(samples, this.len));
+    this.pos = Math.max(0, Math.min(Math.round(samples), this.end));
     this.prevEnd = this.pos;
-    this.primed = false;
+    this.primed = false; this.jump = true;
     this.qRead = 0; this.qLen = 0;
-    for (const t of this.tail) t.fill(0);
   }
+
+  // Vị trí (mẫu gốc) của mẫu sắp ra loa: pos chạy trước đúng bằng phần còn nằm trong hàng đợi
+  get now() { return Math.min(this.end, this.pos - this.qLen * this.qRate); }
 
   // Tìm đoạn có dạng sóng giống "phần tiếp theo tự nhiên" nhất -> ghép không vấp
   findBest(nominal) {
@@ -425,77 +424,87 @@ class Wsola {
 
   synth(rate, stretch) {
     const n = this.nch, hop = this.hop;
-    if (this.pos >= this.len) return false;
+    if (this.pos >= this.end) return false;
+    const kind = rate === 1 ? 'copy' : stretch ? 'wsola' : 'resample';
+    if (kind !== this.kind) { this.kind = kind; this.primed = false; this.jump = true; }
+    this.qRead = 0; this.qLen = hop; this.qRate = rate;
 
-    if (rate === 1) {                              // chép thẳng, không biến đổi gì
+    if (kind === 'copy') {                         // chép thẳng, không biến đổi gì
       const start = Math.round(this.pos);
-      const avail = Math.min(hop, this.len - start);
-      if (avail <= 0) return false;
-      for (let c = 0; c < n; c++) {
-        const src = this.data[c], dst = this.q[c];
-        for (let i = 0; i < avail; i++) dst[i] = src[start + i];
-        for (let i = avail; i < hop; i++) dst[i] = 0;
-      }
-      this.pos = start + avail;
-      this.prevEnd = this.pos; this.primed = false;
-      this.qRead = 0; this.qLen = hop;
+      this.qLen = Math.min(hop, this.end - start);
+      if (this.qLen <= 0) { this.qLen = 0; this.pos = this.end; return false; }
+      for (let c = 0; c < n; c++) this.q[c].set(this.data[c].subarray(start, start + this.qLen));
+      this.pos = start + this.qLen;
       return true;
     }
-
-    if (!stretch) {                                // đổi tần số lấy mẫu: sạch, giọng đổi cao độ
+    if (kind === 'resample') {                     // đổi tần số lấy mẫu: sạch, giọng đổi cao độ
+      this.qLen = Math.min(hop, Math.ceil((this.end - this.pos) / rate));
       for (let c = 0; c < n; c++) {
         const src = this.data[c], dst = this.q[c];
-        for (let i = 0; i < hop; i++) {
-          const x = this.pos + i * rate, i0 = x | 0;
-          if (i0 + 1 >= this.len) { dst[i] = 0; continue; }
-          const f = x - i0;
-          dst[i] = src[i0] * (1 - f) + src[i0 + 1] * f;
+        for (let i = 0; i < this.qLen; i++) {
+          const x = this.pos + i * rate, i0 = x | 0, f = x - i0;
+          dst[i] = src[i0] * (1 - f) + (src[i0 + 1] || 0) * f;
         }
       }
-      this.pos += hop * rate;
-      this.prevEnd = this.pos; this.primed = false;
-      this.qRead = 0; this.qLen = hop;
+      this.pos += this.qLen * rate;
       return true;
     }
-
-    if (this.pos >= this.len - this.frame - 1) return false;
-    const p = this.findBest(Math.round(this.pos));
+    const p = this.findBest(Math.round(this.pos)), win = this.win;
     for (let c = 0; c < n; c++) {
-      const src = this.data[c], dst = this.q[c], tail = this.tail[c], win = this.win;
-      for (let i = 0; i < hop; i++) dst[i] = tail[i] + src[p + i] * win[i];
-      for (let i = 0; i < hop; i++) tail[i] = src[p + hop + i] * win[hop + i];
+      const src = this.data[c], dst = this.q[c], tail = this.tail[c];
+      // Khối đầu sau khi tua/đổi chế độ không có gì để ghép: lấy nguyên, không trộn phần đuôi cũ
+      if (this.primed) for (let i = 0; i < hop; i++) dst[i] = tail[i] + (src[p + i] || 0) * win[i];
+      else for (let i = 0; i < hop; i++) dst[i] = src[p + i] || 0;
+      for (let i = 0; i < hop; i++) tail[i] = (src[p + hop + i] || 0) * win[hop + i];
     }
     this.prevEnd = p + hop;
     this.pos += hop * rate;
     this.primed = true;
-    this.qRead = 0; this.qLen = hop;
     return true;
   }
 
-  fill(out, count, rate, stretch) {
-    let written = 0;
-    const nOut = out.length;
-    while (written < count) {
-      if (this.qLen === 0 && !this.synth(rate, stretch)) break;
-      const n = Math.min(count - written, this.qLen);
-      for (let c = 0; c < nOut; c++) {
-        const src = this.q[Math.min(c, this.q.length - 1)], dst = out[c];
-        for (let i = 0; i < n; i++) dst[written + i] = src[this.qRead + i];
+  // Ghi n mẫu ra loa. src = null là im lặng. Chỗ nối bị lệch (tua, lặp, dừng, đổi tốc độ) thì
+  // cộng thêm đúng phần lệch rồi cho nó tắt dần, nên không có tiếng "tách".
+  emit(out, at, n, src) {
+    const start = this.jump, F = this.fadeLen;
+    if (start) { this.fade = F; this.jump = false; }
+    for (let c = 0; c < out.length; c++) {
+      const k = Math.min(c, this.nch - 1), s = src && src[k], dst = out[c];
+      if (start && c === k) this.res[k] = this.last[k] - (s ? s[this.qRead] : 0);
+      for (let i = 0; i < n; i++) {
+        const left = this.fade - i, v = s ? s[this.qRead + i] : 0;
+        dst[at + i] = left > 0 ? v + this.res[k] * (left / F) * (left / F) : v;
       }
-      this.qRead += n; this.qLen -= n; written += n;
     }
-    return written;
+    for (let c = 0; c < Math.min(out.length, this.nch); c++) this.last[c] = out[c][at + n - 1];
+    this.fade = Math.max(0, this.fade - n);
   }
 
-  // Như fill() nhưng tự quay về a khi chạm b hoặc chạm cuối file (a, b tính bằng mẫu; b <= 0: không lặp)
-  render(out, count, rate, stretch, a, b) {
-    if (b > 0 && this.pos >= b) this.seek(a);
-    let got = this.fill(out, count, rate, stretch);
-    if (got < count && b > 0) {
-      this.seek(a);
-      got += this.fill(out.map(o => o.subarray(got)), count - got, rate, stretch);
+  // Điền count mẫu theo st = { playing, rate, stretch, a, b } (a, b tính bằng mẫu, b <= 0: không lặp).
+  // Trả về false khi đã phát hết bài.
+  render(out, count, st) {
+    let w = 0, stuck = false;
+    while (st.playing && w < count) {
+      let n = count - w;
+      if (st.b > 0) {                              // cắt đúng mẫu ứng với B
+        if (this.now >= st.b) this.seek(st.a);
+        n = Math.min(n, Math.max(1, Math.ceil((st.b - this.now) / (this.qLen ? this.qRate : st.rate))));
+      }
+      if (this.quietNow) { this.quietNow = false; this.jump = true; }
+      if (this.qLen === 0 && !this.synth(st.rate, st.stretch)) {
+        if (!(st.b > 0) || stuck) break;
+        this.seek(st.a); stuck = true; continue;
+      }
+      stuck = false;
+      n = Math.min(n, this.qLen);
+      this.emit(out, w, n, this.q);
+      this.qRead += n; this.qLen -= n; w += n;
     }
-    return got;
+    if (w < count) {
+      if (!this.quietNow) { this.quietNow = true; this.jump = true; }
+      this.emit(out, w, count - w, null);
+    }
+    return !st.playing || w === count;
   }
 }
 
@@ -504,39 +513,22 @@ const PROC_SRC = `
 class AikHQ extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    const po = o.processorOptions || {};
-    this.w = new Wsola(sampleRate, po.channels || 2);
-    this.playing = false; this.rate = 1; this.stretch = true;
-    this.loopA = -1; this.loopB = -1; this.ended = false; this.n = 0;
-    this.port.onmessage = (e) => {
-      const d = e.data;
-      if (d.t === 'load') {
-        this.w.setData(d.chans.map(b => new Float32Array(b)), d.len);
-        this.ended = false; this.port.postMessage({ t: 'ready' });
-      }
-      else if (d.t === 'play') this.playing = true;
-      else if (d.t === 'pause') this.playing = false;
-      else if (d.t === 'seek') { this.w.seek(Math.round(d.sec * sampleRate)); this.ended = false; }
-      else if (d.t === 'rate') this.rate = d.rate;
-      else if (d.t === 'stretch') this.stretch = d.on;
-      else if (d.t === 'loop') { this.loopA = d.a; this.loopB = d.b; }
-      else if (d.t === 'dispose') { this.dead = true; this.w = null; }
+    this.w = new Wsola(sampleRate, o.processorOptions.channels);
+    this.st = { playing: false, rate: 1, stretch: true, a: -1, b: -1 };
+    this.seekId = 0; this.n = 0;
+    this.port.onmessage = ({ data: d }) => {
+      if (d.t === 'load') this.w.setData(d.chans.map(b => new Float32Array(b)), d.len);
+      else if (d.t === 'set') Object.assign(this.st, d.st);
+      else if (d.t === 'seek') { this.w.seek(d.sec * sampleRate); this.seekId = d.id; }
+      else if (d.t === 'dispose') this.dead = true;
     };
   }
   process(inputs, outputs) {
-    if (this.dead) return false;               // trả false thì trình duyệt mới giải phóng bộ nhớ bài cũ
+    if (this.dead) { this.w = null; return false; }   // trả false thì trình duyệt mới giải phóng bộ nhớ bài cũ
     const out = outputs[0];
-    if (!out || !out.length) return true;
-    const n = out[0].length;
-    if (!this.playing || !this.w.len) { for (let c = 0; c < out.length; c++) out[c].fill(0); return true; }
-    // Lặp A-B ngay trong luồng âm thanh -> chính xác tới từng mẫu
-    const got = this.w.render(out, n, this.rate, this.stretch,
-      Math.round(this.loopA * sampleRate), this.loopB * sampleRate);
-    if (got < n) {
-      for (let c = 0; c < out.length; c++) out[c].fill(0, got);
-      if (!this.ended) { this.ended = true; this.playing = false; this.port.postMessage({ t: 'ended' }); }
-    }
-    if ((this.n++ & 7) === 0) this.port.postMessage({ t: 'pos', sec: this.w.pos / sampleRate });
+    if (!out || !out.length || !this.w.end) return true;
+    if (!this.w.render(out, out[0].length, this.st)) { this.st.playing = false; this.port.postMessage({ t: 'ended', id: this.seekId }); }
+    if ((this.n++ & 7) === 0) this.port.postMessage({ t: 'pos', sec: this.w.now / sampleRate, id: this.seekId });
     return true;
   }
 }
