@@ -140,7 +140,8 @@ Nếu đặt điểm B nhầm trước điểm A, ứng dụng sẽ báo lỗi r
 
 ## Định dạng hỗ trợ
 
-Dùng bộ giải mã sẵn có của macOS: MP3, M4A, AAC, WAV, AIFF, CAF, FLAC, OGG, MP4, MOV, M4V, WebM.
+Dùng bộ giải mã của trình duyệt (bản 1) hoặc của Electron (bản 2): MP3, M4A, AAC, WAV, FLAC, OGG,
+MP4, MOV, M4V, WebM. Riêng AIFF và CAF chỉ phát được khi mở bản 1 bằng Safari.
 
 **WMA** (v1/v2) do app tự giải mã, vì Safari và Chrome đều không đọc được. App nhận diện theo nội dung
 file, nên file WMA bị đổi đuôi thành `.mp3` vẫn phát bình thường. WMA Pro, Lossless, Voice và file có
@@ -151,4 +152,4 @@ File MKV/HEVC có thể không phát được — đó là giới hạn của tr
 ## Riêng tư
 
 Mọi thứ chạy hoàn toàn trong máy bạn. Ứng dụng không kết nối mạng, không gửi file đi đâu,
-không thu thập dữ liệu. Thứ duy nhất được lưu lại là mức âm lượng bạn đã chọn.
+không thu thập dữ liệu. Chỉ có mức âm lượng và lựa chọn “Giữ cao độ” được lưu lại trên máy.
