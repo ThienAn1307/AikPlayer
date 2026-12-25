@@ -690,3 +690,264 @@ class Imdct {                                          // M hệ số -> 2M mẫ
   }
 }
 
+class WmaDecoder {
+  constructor(f) {
+    const T = getWmaTables(), v1 = f.tag === 0x160, ex = f.extra, at = v1 ? 2 : 4;
+    const flags = ex.length >= at + 2 ? ex[at] | ex[at + 1] << 8 : 0;
+    Object.assign(this, { T, v1, ch: f.ch, expVlc: flags & 1, reservoir: flags & 2, variable: flags & 4 });
+    if (!v1 && ex.length >= 8 && flags === 0xd) this.variable = 0;
+    const FB = this.FB = f.sr <= 16000 ? 9 : f.sr <= 22050 || (f.sr <= 32000 && v1) ? 10 : 11, FL = this.FL = 1 << FB;
+    this.nSizes = this.variable ? Math.min((flags >> 3 & 3) + 1 + (f.bitRate / f.ch >= 32000 ? 2 : 0), FB - 7) + 1 : 1;
+    this.prevBits = this.bits = this.nextBits = FB;
+
+    const bps = f.bitRate / (f.ch * f.sr), bps1 = f.ch === 2 ? bps * 1.6 : bps;
+    const sr = v1 ? f.sr : [44100, 22050, 16000, 11025, 8000].find(x => f.sr >= x) || f.sr;
+    this.offBits = 31 - Math.clz32(Math.floor(bps * FL / 8 + 0.5)) + 2;
+    const hf = sr === 44100 ? (bps1 >= 0.61 ? 0 : 0.4) : sr === 22050 ? (bps1 >= 1.16 ? 0 : bps1 >= 0.72 ? 0.7 : 0.6)
+      : sr === 16000 ? (bps > 0.5 ? 0.5 : 0.3) : sr === 11025 ? 0.7
+      : sr === 8000 ? (bps <= 0.625 ? 0.5 : bps > 0.75 ? 0 : 0.65) : bps >= 0.8 ? 0.75 : bps >= 0.6 ? 0.6 : 0.5;
+    this.noise = hf > 0;                               // 0: bitrate đủ cao, không cần nhiễu thay thế
+    const highFreq = f.sr * 0.5 * (hf || 1);
+
+    this.start = v1 ? 3 : 0;
+    this.sizes = [];
+    const table = (WMA_BANDS.slice().reverse().find(b => f.sr >= b[0]) || [])[1];
+    for (let k = 0; k < this.nSizes; k++) {
+      const L = FL >> k, a = FB - 7 - k, end = Math.floor((FL - Math.floor(FL * 9 / 100)) / 2 ** k);
+      let bands = !v1 && a < 3 && table ? table[a] : null;
+      if (!bands) {
+        bands = [];
+        for (let i = 0, last = 0; i < 25 && last < L; i++) {
+          const x = L * 2 * WMA_CRIT[i];
+          const pos = Math.min(L, v1 ? Math.floor((x + (f.sr >> 1)) / f.sr) : Math.floor((x + f.sr * 2) / (4 * f.sr)) * 4);
+          if (v1 || pos > last) bands.push(pos - last);
+          last = pos;
+        }
+      }
+      const hs = Math.floor(L * 2 * highFreq / f.sr + 0.5), high = [];
+      let pos = 0;
+      for (const b of bands) {
+        const s = Math.max(pos, hs), e = Math.min(pos += b, end);
+        if (e > s) high.push(e - s);
+      }
+      const win = new Float64Array(L);
+      for (let i = 0; i < L; i++) win[i] = Math.sin((i + 0.5) * Math.PI / (2 * L));
+      this.sizes.push({ L, end, hs, bands, high, win, mdct: new Imdct(L) });
+    }
+    this.noiseMult = this.expVlc ? 0.02 : 0.04;
+    this.noiseTab = new Float32Array(8192); this.ni = 0;
+    for (let i = 0, seed = 1; i < 8192; i++) {
+      seed = (Math.imul(seed, 314159) + 1) | 0;
+      this.noiseTab[i] = seed / 2 ** 31 * Math.sqrt(3) * this.noiseMult;
+    }
+    const ct = f.sr >= 32000 ? (bps1 < 0.72 ? 0 : bps1 < 1.16 ? 1 : 2) : 2;
+    this.vlcs = [T.coef[ct * 2], T.coef[ct * 2 + 1]];
+    this.c = [];
+    for (let i = 0; i < f.ch; i++) this.c.push({ exp: new Float32Array(FL), maxExp: 1, expSize: -1, coded: 0, nb: 0,
+      hi: [], raw: new Float32Array(FL), coef: new Float32Array(FL), over: new Float32Array(FL * 2) });
+    this.tmp = new Float32Array(FL * 2);
+    this.last = null; this.lastBit = 0; this.resetLen = true;
+  }
+
+  bit() { const p = this.p++; return (this.d[p >> 3] >> (7 - (p & 7))) & 1; }
+  get(n) { let v = 0; while (n-- > 0) v = v * 2 + this.bit(); return v; }
+  sym(tree) { let n = 0; do { n = tree[n * 2 + this.bit()]; } while (n > 0); return ~n; }
+
+  readExp(c, z) {
+    c.maxExp = 0;
+    if (this.expVlc) {
+      let e = 36, i = 0, b = 0;
+      const fill = () => {
+        const v = 10 ** (e / 16), stop = Math.min(z.L, i + z.bands[b++]);
+        if (v > c.maxExp) c.maxExp = v;
+        while (i < stop) c.exp[i++] = v;
+      };
+      if (this.v1) { e = this.get(5) + 10; fill(); }
+      while (i < z.L && b < z.bands.length) {
+        e += this.sym(this.T.exp) - 60;
+        if (e < -60 || e > 95) throw new Error('WMA: exponent');
+        fill();
+      }
+    } else {
+      const l = [];
+      for (let i = 0; i < 10; i++) l.push(this.T.lsp[i * 16 + this.get(i === 0 || i >= 8 ? 3 : 4)]);
+      for (let i = 0; i < z.L; i++) {
+        const w = 2 * Math.cos(Math.PI * i / this.FL);
+        let p = 0.5, q = 0.5;
+        for (let j = 1; j < 10; j += 2) { q *= w - l[j - 1]; p *= w - l[j]; }
+        const v = (p * p * (2 - w) + q * q * (2 + w)) ** -0.25;
+        if (v > c.maxExp) c.maxExp = v;
+        c.exp[i] = v;
+      }
+    }
+  }
+
+  readCoefs(c, z, vlc, levelBits) {
+    const raw = c.raw.fill(0, 0, z.L), mask = z.L - 1;
+    let o = 0;
+    for (; o < c.nb; o++) {
+      const s = this.sym(vlc.tree);
+      if (s === 1) return;
+      let v;
+      if (s > 1) { o += vlc.run[s]; v = vlc.level[s]; }
+      else { v = this.get(levelBits); o += this.get(this.FB); }
+      raw[o & mask] = this.bit() ? v : -v;
+    }
+    if (o > c.nb) throw new Error('WMA: spectral overflow');
+  }
+
+  dequant(c, z, bs, gain) {
+    const { raw, coef, exp } = c, es = c.expSize, X = i => exp[i << bs >> es];
+    const norm = (this.v1 ? Math.sqrt(z.L / 2) : 1) * 2 / z.L, mult = 10 ** (gain * 0.05) / c.maxExp * norm;
+    const S = this.start;
+    if (!this.noise) {
+      coef.fill(0, 0, z.L);
+      for (let i = 0; i < c.nb; i++) coef[S + i] = raw[i] * X(i) * mult;
+      return;
+    }
+    const rnd = () => { const v = this.noiseTab[this.ni]; this.ni = (this.ni + 1) & 8191; return v; };
+    let o = 0, r = 0, base = z.hs << bs >> es, lastPow = 1;
+    const at = i => exp[base + (i << bs >> es)], skip = n => { base += n << bs >> es; };
+    const pow = z.high.map((n, j) => {
+      let e = 0;
+      if (c.hi[j] !== null) { for (let i = 0; i < n; i++) e += at(i) ** 2; lastPow = e / n; }
+      skip(n);
+      return e / n;
+    });
+    for (; o < S; o++) coef[o] = rnd() * X(o) * mult;
+    base = S << bs >> es;
+    const plain = n => { for (let i = 0; i < n; i++) coef[o++] = (raw[r++] + rnd()) * at(i) * mult; skip(n); };
+    plain(z.hs - S);
+    z.high.forEach((n, j) => {
+      if (c.hi[j] === null) return plain(n);
+      const m = Math.sqrt(pow[j] / lastPow) * 10 ** (c.hi[j] * 0.05) / (c.maxExp * this.noiseMult) * norm;
+      for (let i = 0; i < n; i++) coef[o++] = rnd() * at(i) * m;
+      skip(n);
+    });
+    const tail = mult * exp[base + (-(1 << bs) >> es)];
+    while (o < z.L) coef[o++] = rnd() * tail;
+  }
+
+  overlap(c, z, pos) {                                 // ghép khối với cửa sổ sin, cho phép khối dài ngắn khác nhau
+    const { tmp, FL, FB, sizes } = this, out = c.over, L = z.L, base = (FL >> 1) + pos - (L >> 1);
+    const wl = sizes[FB - Math.min(this.bits, this.prevBits)], nl = (L - wl.L) >> 1;
+    for (let i = 0; i < wl.L; i++) out[base + nl + i] += tmp[nl + i] * wl.win[i];
+    for (let i = nl + wl.L; i < L; i++) out[base + i] = tmp[i];
+    const wr = sizes[FB - Math.min(this.bits, this.nextBits)], nr = (L - wr.L) >> 1, b = base + L;
+    for (let i = 0; i < nr; i++) out[b + i] = tmp[L + i];
+    for (let i = 0; i < wr.L; i++) out[b + nr + i] = tmp[L + nr + i] * wr.win[wr.L - 1 - i];
+    out.fill(0, b + nr + wr.L, b + L);
+  }
+
+  block(pos) {
+    const FB = this.FB;
+    if (this.variable) {
+      const n = 32 - Math.clz32(this.nSizes - 1), read = () => {
+        const v = this.get(n);
+        if (v >= this.nSizes) throw new Error('WMA: block size');
+        return FB - v;
+      };
+      if (this.resetLen) { this.resetLen = false; this.prevBits = read(); this.bits = read(); }
+      else { this.prevBits = this.bits; this.bits = this.nextBits; }
+      this.nextBits = read();
+    }
+    const bs = FB - this.bits, z = this.sizes[bs], cs = this.c;
+    if (pos + z.L > this.FL) throw new Error('WMA: frame overflow');
+    const ms = this.ch === 2 && this.bit();
+    for (const c of cs) c.coded = this.bit();
+    const on = cs.filter(c => c.coded);
+    if (on.length) {
+      let gain = 1, a;
+      do { a = this.get(7); gain += a; } while (a === 127);
+      const levelBits = gain < 15 ? 13 : gain < 32 ? 12 : gain < 40 ? 11 : gain < 45 ? 10 : 9;
+      for (const c of on) { c.nb = z.end - this.start; c.hi = z.high.map(() => null); }
+      if (this.noise) {
+        for (const c of on) z.high.forEach((n, i) => { if (this.bit()) { c.hi[i] = 0; c.nb -= n; } });
+        for (const c of on) {
+          let v = null;
+          c.hi.forEach((h, i) => { if (h !== null) c.hi[i] = v = v === null ? this.get(7) - 19 : v + this.sym(this.T.hgain) - 18; });
+        }
+      }
+      if (this.bits === FB || this.bit()) for (const c of on) { this.readExp(c, z); c.expSize = bs; }
+      for (const c of on) {
+        if (c.expSize < 0) throw new Error('WMA: no exponents');
+        this.readCoefs(c, z, this.vlcs[ms && c === cs[1] ? 1 : 0], levelBits);
+        if (this.v1 && this.ch === 2) this.p = (this.p + 7) & ~7;
+      }
+      for (const c of on) this.dequant(c, z, bs, gain);
+      if (ms && cs[1].coded) {
+        const x = cs[0].coef, y = cs[1].coef;
+        if (!cs[0].coded) { x.fill(0, 0, z.L); cs[0].coded = 1; }
+        for (let i = 0; i < z.L; i++) { const t = x[i] - y[i]; x[i] += y[i]; y[i] = t; }
+      }
+    }
+    for (const c of cs) {
+      if (c.coded) z.mdct.run(c.coef, this.tmp);
+      else if (!(ms && c === cs[1])) this.tmp.fill(0, 0, z.L * 2);   // ms: kênh S trống -> dùng lại M
+      this.overlap(c, z, pos);
+    }
+    return pos + z.L;
+  }
+
+  frame(emit) {
+    for (let pos = 0; pos < this.FL;) pos = this.block(pos);
+    if (this.p > this.d.length * 8 + 32) throw new Error('WMA: overread');
+    emit(this.c.map(c => c.over.slice(0, this.FL)));
+    for (const c of this.c) c.over.copyWithin(0, this.FL);
+  }
+
+  packet(d, emit) {
+    this.d = d; this.p = 0;
+    if (!this.reservoir) return this.frame(emit);
+    this.p = 4;
+    let n = this.get(4) - (this.last ? 0 : 1);
+    const join = extra => {
+      const old = this.last || new Uint8Array(0), r = new Uint8Array(old.length + extra.length);
+      r.set(old); r.set(extra, old.length); return r;
+    };
+    if (n <= 0) { if (n < 0) this.last = null; else this.last = join(d.subarray(1)); return; }
+    const off = this.get(this.offBits + 3), head = this.p;
+    if (off + head > d.length * 8) throw new Error('WMA: bit offset');
+    if (this.last) {                                   // frame vắt qua hai gói: ghép phần đuôi gói trước
+      const extra = new Uint8Array((off + 7) >> 3);
+      for (let i = 0; i < extra.length; i++) extra[i] = this.get(8);
+      this.d = join(extra); this.p = this.lastBit;
+      this.frame(emit); n--;
+    }
+    this.d = d; this.p = head + off; this.resetLen = true;
+    while (n-- > 0) this.frame(emit);
+    this.lastBit = this.p & 7; this.last = d.slice(this.p >> 3);
+  }
+}
+
+/* ArrayBuffer -> { sr, len, chans }. Nhường luồng giao diện định kỳ; alive() = false thì bỏ dở. */
+async function decodeWma(buf, alive) {
+  const a = parseAsf(buf), f = a && a.fmt;
+  if (!f) throw new Error('không tìm thấy phần âm thanh trong file WMA/ASF');
+  if (a.drm) throw new Error('file WMA bị khóa bản quyền (DRM)');
+  if ((f.tag !== 0x160 && f.tag !== 0x161) || f.ch < 1 || f.ch > 2 || !f.align || !a.data)
+    throw new Error('loại WMA này (Pro/Lossless/Voice) chưa được hỗ trợ');
+  const dec = new WmaDecoder(f), parts = [];
+  let bad = 0, t0 = performance.now();
+  const emit = fr => parts.push(fr);
+  for (let o = 0; o + f.align <= a.data.length; o += f.align) {
+    try { dec.packet(a.data.subarray(o, o + f.align), emit); }
+    catch { bad++; dec.last = null; }                  // gói hỏng: bỏ qua, đồng bộ lại ở gói sau
+    if (performance.now() - t0 > 40) {
+      await new Promise(r => setTimeout(r)); t0 = performance.now();
+      if (alive && !alive()) return null;
+    }
+  }
+  if (!parts.length) throw new Error('dữ liệu WMA bị hỏng');
+  emit(dec.c.map(c => c.over.slice(0, dec.FL)));       // nửa khối cuối còn nằm trong bộ đệm ghép
+  if (parts.length > 2) parts.splice(0, 2);            // hai khối đầu là phần đệm của bộ mã hóa
+  const len = parts.length * dec.FL, chans = [];
+  for (let c = 0; c < f.ch; c++) {
+    const x = new Float32Array(len);
+    parts.forEach((p, i) => x.set(p[c], i * dec.FL));
+    for (let i = 0; i < len; i++) x[i] /= 32768;
+    chans.push(x);
+  }
+  return { sr: f.sr, len, chans, bad };
+}
+
