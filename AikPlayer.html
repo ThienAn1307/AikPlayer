@@ -1527,8 +1527,8 @@ function drawState() {
 /* ================== Thanh tua ================== */
 const seekwrap = $('seekwrap');
 function posToTime(e) {
-  const r = seekwrap.getBoundingClientRect();
-  return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (player.duration || 0);
+  const r = $('seekbar').getBoundingClientRect();
+  return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * player.duration;
 }
 seekwrap.addEventListener('pointerdown', e => {
   if (e.button || !player.duration) return;
@@ -1538,165 +1538,119 @@ seekwrap.addEventListener('pointerdown', e => {
 seekwrap.addEventListener('pointermove', e => {
   if (!player.duration) return;
   if (seekwrap.hasPointerCapture(e.pointerId)) player.currentTime = posToTime(e);
-  const tip = $('seektip'), r = seekwrap.getBoundingClientRect();
+  const tip = $('seektip');
   tip.style.display = 'block';
-  tip.style.left = (e.clientX - r.left) + 'px';
-  tip.textContent = fmt(posToTime(e), true);
+  tip.style.left = (e.clientX - seekwrap.getBoundingClientRect().left) + 'px';
+  tip.textContent = fmt(posToTime(e));
 });
 seekwrap.addEventListener('pointerleave', () => { $('seektip').style.display = 'none'; });
 
 /* ================== Mở file / kéo thả ================== */
 let addMode = false;
-function openFiles(add) { addMode = add === true; $('fileInput').click(); }
-function openFolder() { $('dirInput').click(); }
-$('fileInput').onchange = e => { const f = [...e.target.files]; if (f.length) setPlaylist(f, addMode); e.target.value = ''; };
-$('dirInput').onchange = e => { const f = [...e.target.files]; if (f.length) setPlaylist(f); e.target.value = ''; };
+function pick(folder, add) {
+  addMode = add; $(folder ? 'dirInput' : 'fileInput').click();
+}
+const openFiles = () => pick(false, false), openFolder = () => pick(true, false);
+for (const id of ['fileInput', 'dirInput'])
+  $(id).onchange = e => { const f = [...e.target.files]; if (f.length) setPlaylist(f, addMode); e.target.value = ''; };
 
-async function entriesFromDrop(dt) {
-  const out = [], roots = [];
-  const items = dt.items ? [...dt.items] : [];
-  for (const it of items) {
-    if (it.kind !== 'file') continue;
-    const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
-    if (entry) roots.push(entry);
+// Chrome mở bằng file:// không cho đọc thư mục kéo thả, nhưng file lẻ thì vẫn lấy được qua dataTransfer.files
+async function filesFromDrop(dt) {
+  const plain = [...dt.files], dirs = [];
+  for (const it of dt.items || []) {
+    const entry = it.kind === 'file' && it.webkitGetAsEntry && it.webkitGetAsEntry();
+    if (entry && entry.isDirectory) dirs.push(entry);
   }
-  if (!roots.length) return [...dt.files];
-  async function walk(entry, depth = 0) {
-    if (entry.isFile) {
-      const f = await new Promise(res => entry.file(res, () => res(null)));
-      if (f) { f.aikPath = entry.fullPath.slice(1); out.push(f); }
-    } else if (entry.isDirectory && depth < 8) {
-      const reader = entry.createReader();
-      let batch;
-      do {
-        batch = await new Promise(res => reader.readEntries(res, () => res([])));
-        for (const child of batch) await walk(child, depth + 1);
-      } while (batch.length);
+  const names = new Set(dirs.map(d => d.name)), out = plain.filter(f => !names.has(f.name));
+  let blocked = false;
+  async function walk(dir, depth) {
+    const reader = dir.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) return;
+      for (const e of batch) {
+        if (e.isDirectory) { if (depth < 8) await walk(e, depth + 1); }
+        else { const f = await new Promise((res, rej) => e.file(res, rej)); f.aikPath = e.fullPath.slice(1); out.push(f); }
+      }
     }
   }
-  for (const r of roots) await walk(r);
-  return out;
+  for (const d of dirs) await walk(d, 1).catch(() => { blocked = true; });
+  return { files: out, blocked };
 }
 let dragDepth = 0;
-window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('display').classList.add('dropping'); });
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dropping'); });
 window.addEventListener('dragover', e => e.preventDefault());
-window.addEventListener('dragleave', e => {
-  e.preventDefault();
-  if (--dragDepth <= 0) { dragDepth = 0; $('display').classList.remove('dropping'); }
-});
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
 window.addEventListener('drop', async e => {
   e.preventDefault();
-  dragDepth = 0;
-  $('display').classList.remove('dropping');
-  const append = !!e.target.closest('#plpanel');   // thả vào bảng Playlist: nối thêm; thả chỗ khác: mở mới
-  const files = await entriesFromDrop(e.dataTransfer);
+  dragDepth = 0; document.body.classList.remove('dropping');
+  const append = !!e.target.closest('#plpanel');   // thả vào Playlist: nối thêm; thả chỗ khác: mở mới
+  const { files, blocked } = await filesFromDrop(e.dataTransfer);
   if (files.length) setPlaylist(files, append);
+  if (blocked || !files.length) osd('Trình duyệt không cho đọc thư mục kéo thả. Hãy dùng nút Mở thư mục', 5000);
 });
 
-/* ================== Bảng nổi ================== */
-for (const head of document.querySelectorAll('.phead')) {
-  const panel = $(head.dataset.drag);
-  head.addEventListener('mousedown', e => {
-    if (e.target.closest('button')) return;
-    const sx = e.clientX - panel.offsetLeft, sy = e.clientY - panel.offsetTop;
-    const move = ev => {
-      panel.style.left = Math.max(0, Math.min(window.innerWidth - 80, ev.clientX - sx)) + 'px';
-      panel.style.top = Math.max(0, Math.min(window.innerHeight - 40, ev.clientY - sy)) + 'px';
-      panel.style.right = 'auto';
-    };
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
-    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
-  });
+/* ================== Bảng và nút ================== */
+const small = matchMedia('(max-width: 820px)');
+function togglePanel(id, on = !$(id).classList.contains('open')) {
+  $(id).classList.toggle('open', on);
+  if (on && small.matches) $(id === 'cpanel' ? 'plpanel' : 'cpanel').classList.remove('open');
+  for (const [p, b] of [['plpanel', 'btnList'], ['cpanel', 'btnCtl']]) $(b).setAttribute('aria-pressed', $(p).classList.contains('open'));
 }
-for (const b of document.querySelectorAll('[data-close]'))
-  b.onclick = () => $(b.dataset.close).classList.remove('open');
-const togglePanel = id => $(id).classList.toggle('open');
-for (const t of document.querySelectorAll('#cp-tabs .tab')) {
-  t.onclick = () => {
-    document.querySelectorAll('#cp-tabs .tab').forEach(x => x.classList.toggle('active', x === t));
-    document.querySelectorAll('.cp-body').forEach(b => b.classList.toggle('active', b.dataset.body === t.dataset.tab));
-  };
-}
-
-/* ================== Gán nút ================== */
-$('plAdd').onclick = () => openFiles(true);
-$('tbFile').onclick = openFiles;
-$('tbFolder').onclick = openFolder;
-$('btnPlay').onclick = togglePlay;
-$('btnStop').onclick = stopAll;
-$('btnPrev').onclick = prev;
-$('btnNext').onclick = next;
-$('btnOpen').onclick = openFiles;
-$('btnMute').onclick = toggleMute;
+small.addEventListener('change', () => { if (small.matches) { togglePanel('plpanel', false); togglePanel('cpanel', false); } });
+const clicks = {
+  tbFolder: openFolder, tbFile: openFiles, plAdd: () => pick(false, true), btnPlay: togglePlay, btnStop: stopAll, btnPrev: prev, btnNext: () => next(),
+  btnBack5: () => seekBy(-5), btnFwd5: () => seekBy(5), skB30: () => seekBy(-30), skF30: () => seekBy(30), btnMute: toggleMute,
+  spSlow: () => setRate(rate - RATE_STEP), spFast: () => setRate(rate + RATE_STEP), rateChip: () => setRate(1), spPitch: () => setPitch(!preservePitch),
+  abSetA: setA, abSetB: setB, abUndo: () => clearAB(), btnList: () => togglePanel('plpanel'), btnCtl: () => togglePanel('cpanel'), btnFull: toggleFull,
+  btnMode: () => { const k = Object.keys(MODES); setMode(k[(k.indexOf(playMode) + 1) % k.length]); osd(MODES[playMode][1]); },
+  btnShuffle: () => { shuffle = !shuffle; $('btnShuffle').setAttribute('aria-pressed', shuffle); osd(shuffle ? 'Chọn bài ngẫu nhiên' : 'Theo thứ tự danh sách'); }
+};
+for (const id in clicks) $(id).onclick = clicks[id];
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => togglePanel(b.dataset.close, false);
 $('vol').oninput = e => setVolume(e.target.value / 100, false);
-$('cpVol').oninput = e => setVolume(e.target.value / 100, false);
-$('cpMute').onclick = toggleMute;
-$('btnList').onclick = () => togglePanel('plpanel');
-$('btnCtl').onclick = () => togglePanel('cpanel');
-$('btnMenu').onclick = toggleFull;
-$('skB30').onclick = () => seekBy(-30); $('skB5').onclick = () => seekBy(-5);
-$('skF5').onclick = () => seekBy(5);    $('skF30').onclick = () => seekBy(30);
-$('spSlow').onclick = () => setRate(rate - RATE_STEP);
-$('spFast').onclick = () => setRate(rate + RATE_STEP);
-$('spDef').onclick = () => setRate(1);
-$('spPitch').onclick = () => setPitch(!preservePitch);
-$('rateChip').onclick = () => setRate(1);
-$('abSetA').onclick = setA; $('abSetB').onclick = setB; $('abUndo').onclick = () => clearAB();
-$('mRepeat').onclick = () => { repeatAll = !repeatAll; $('mRepeat').classList.toggle('active', repeatAll); osd(repeatAll ? '🔁 Lặp danh sách' : 'Tắt lặp danh sách'); };
-$('mShuffle').onclick = () => { shuffle = !shuffle; $('mShuffle').classList.toggle('active', shuffle); osd(shuffle ? '🔀 Phát ngẫu nhiên' : 'Tắt ngẫu nhiên'); };
-$('mRepeat').classList.add('active');
 $('audioView').addEventListener('click', e => { if (!e.target.closest('button')) togglePlay(); });
 video.addEventListener('click', togglePlay);
 video.addEventListener('dblclick', toggleFull);
-
-/* ================== Phím tắt ================== */
-window.addEventListener('keydown', e => {
-  const arrow = e.key.startsWith('Arrow');
-  // Cmd+C, Cmd+D, Cmd+L... là phím của macOS/trình duyệt; app chỉ dùng Cmd với phím mũi tên
-  if ((e.metaKey || e.ctrlKey || e.altKey) && !arrow) return;
-  if (e.key === 'Enter' && e.target.tagName === 'BUTTON') return;
-  if (e.repeat && !arrow) return;
-  const step = (e.ctrlKey || e.metaKey) ? 30 : e.shiftKey ? 60 : 5;
-  // Bộ gõ tiếng Việt biến [ ] thành ơ ư: khi đó lấy theo vị trí phím
-  const byCode = { BracketLeft: '[', BracketRight: ']', Backslash: '\\' }[e.code] || e.code.replace('Key', '').toLowerCase();
-  switch (/^[!-~]$/.test(e.key) ? e.key.toLowerCase() : e.key.length === 1 && e.key !== ' ' || e.key === 'Process' || e.key === 'Dead' ? byCode : e.key) {
-    case ' ': e.preventDefault(); togglePlay(); break;
-    case 'ArrowRight': e.preventDefault(); seekBy(step); break;
-    case 'ArrowLeft': e.preventDefault(); seekBy(-step); break;
-    case 'ArrowUp': e.preventDefault(); setVolume(volume + 0.05); break;
-    case 'ArrowDown': e.preventDefault(); setVolume(volume - 0.05); break;
-    case '[': setA(); break;
-    case ']': setB(); break;
-    case '\\': clearAB(); break;
-    case 'Enter': case 'f': toggleFull(); break;
-    case 'Escape':
-      if (document.fullscreenElement || document.webkitFullscreenElement) toggleFull(); break;
-    case 'm': toggleMute(); break;
-    case 'o': openFiles(); break;
-    case 'd': openFolder(); break;
-    case 'l': togglePanel('plpanel'); break;
-    case 'p': togglePanel('cpanel'); break;
-    case 'PageDown': case 'n': next(); break;
-    case 'PageUp': case 'b': prev(); break;
-    case 'c': setRate(rate + RATE_STEP); break;
-    case 'x': setRate(rate - RATE_STEP); break;
-    case 'z': setRate(1); break;
-    case 'v': setPitch(!preservePitch); break;
-  }
-});
 // Bấm chuột xong thì trả tiêu điểm, để Space/Enter không bấm lại nút cũ
-window.addEventListener('click', e => { if (e.detail && document.activeElement) document.activeElement.blur(); });
+window.addEventListener('click', e => { if (e.detail && document.activeElement && !e.target.closest('.pl-item')) document.activeElement.blur(); });
 // Safari chỉ cho phát tiếng nếu AudioContext được tạo/đánh thức ngay trong một thao tác của người dùng
 for (const ev of ['pointerdown', 'keydown'])
   window.addEventListener(ev, () => { engine.ensure(); if (player.mode === 'none') engine.resume(); }, true);
 
+/* ================== Phím tắt ================== */
+const keys = {
+  ' ': togglePlay, '[': setA, ']': setB, '\\': () => clearAB(), Enter: toggleFull, f: toggleFull, m: toggleMute, o: openFiles, d: openFolder,
+  l: () => togglePanel('plpanel'), p: () => togglePanel('cpanel'), n: () => next(), PageDown: () => next(), b: prev, PageUp: prev,
+  c: () => setRate(rate + RATE_STEP), x: () => setRate(rate - RATE_STEP), z: () => setRate(1), v: () => setPitch(!preservePitch),
+  Escape: () => {
+    if ($('cpanel').classList.contains('open')) togglePanel('cpanel', false);
+    else if (small.matches) togglePanel('plpanel', false);
+    else if (host) host.postMessage('exitFullscreen');
+    else if (document.fullscreenElement || document.webkitFullscreenElement) toggleFull();
+  },
+  ArrowUp: () => setVolume(volume + 0.05), ArrowDown: () => setVolume(volume - 0.05)
+};
+window.addEventListener('keydown', e => {
+  const arrow = e.key.startsWith('Arrow'), t = e.target;
+  // Cmd+C, Cmd+D, Cmd+L... là phím của macOS/trình duyệt; app chỉ dùng Cmd với phím mũi tên
+  if ((e.metaKey || e.ctrlKey || e.altKey) && !arrow) return;
+  if (t.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;   // chỉ khi dùng Tab tới nút: để nút tự nhận
+  if (t.type === 'range' && arrow) return;
+  // Bộ gõ tiếng Việt biến [ ] thành ơ ư: khi đó lấy theo vị trí phím
+  const byCode = { BracketLeft: '[', BracketRight: ']', Backslash: '\\' }[e.code] || e.code.replace('Key', '').toLowerCase();
+  const key = /^[!-~]$/.test(e.key) ? e.key.toLowerCase() : (e.key.length === 1 && e.key !== ' ') || e.key === 'Process' || e.key === 'Dead' ? byCode : e.key;
+  const step = (e.ctrlKey || e.metaKey) ? 30 : e.shiftKey ? 60 : 5;
+  const run = key === 'ArrowRight' ? () => seekBy(step) : key === 'ArrowLeft' ? () => seekBy(-step) : keys[key];
+  if (!run) return;
+  e.preventDefault();
+  if (!e.repeat || arrow) run();
+});
+
 /* ================== Khởi động ================== */
-setVolume(loadVolume(), false);
-setPitch(preservePitch, false);
-setRate(1, false);
-drawAB();
-renderPlaylist();
-updateEngineBadge();
+setVolume(volume, false); setPitch(preservePitch, false); setRate(1, false); setMode(playMode);
+pushLoop(); updateBadge(); renderPlaylist();
+togglePanel('plpanel', !small.matches);
 </script>
 </body>
 </html>
