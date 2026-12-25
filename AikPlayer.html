@@ -139,139 +139,103 @@
 </style>
 </head>
 <body>
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h3v14h-3zM4 5v14l11-7z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zM16 8a5 5 0 0 1 0 8zM16 3.5v2.2a7 7 0 0 1 0 12.6v2.2a9 9 0 0 0 0-17z"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zM15.5 9.9l1.4-1.4 2.1 2.1 2.1-2.1 1.4 1.4-2.1 2.1 2.1 2.1-1.4 1.4-2.1-2.1-2.1 2.1-1.4-1.4 2.1-2.1z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></symbol>
+  <symbol id="i-stopend" viewBox="0 0 24 24"><path d="M3 11h11V6l6 6-6 6v-5H3zM20 5h2v14h-2z"/></symbol>
+  <symbol id="i-all" viewBox="0 0 24 24"><path d="M3 5h12v2H3zM3 11h12v2H3zM3 17h7v2H3zM14 15l6 3.5-6 3.5z"/></symbol>
+  <symbol id="i-one" viewBox="0 0 24 24"><path d="M7 6h10V3l5 4-5 4V8H7v4H5V8a2 2 0 0 1 2-2zM17 18H7v3l-5-4 5-4v3h10v-4h2v4a2 2 0 0 1-2 2zM11 9.5h2v5h-1.4V11H11z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 6h4l9 11h2v-3l4 4-4 4v-3h-3L6 8H3zM18 2l4 4-4 4V7h-2l-2.5 3-1.3-1.6L15 5h3zM3 17h3l2.5-3 1.3 1.6L7 19H3z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 5h7l2 2h11v13H2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM13 4v4h4z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2v2H3zM7 5h14v2H7zM3 11h2v2H3zM7 11h14v2H7zM3 17h2v2H3zM7 17h14v2H7z"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M3 6h9v2H3zM16 6h5v2h-5zM12 4h3v6h-3zM3 16h4v2H3zM11 16h10v2H11zM7 14h3v6H7z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3zM14 3h7v7h-2V5h-5zM3 14h2v5h5v2H3zM19 14h2v7h-7v-2h5z"/></symbol>
+</svg>
 <div id="app">
   <div id="titlebar">
     <span class="logo">AikPlayer</span>
-    <div class="tools">
-      <button class="tbtn primary" id="tbFolder">📁 Mở thư mục</button>
-      <button class="tbtn" id="tbFile">📂 Mở file</button>
-    </div>
+    <button class="tbtn" id="btnMode" title="Khi hết bài thì làm gì (bấm để đổi)"><svg><use href="#i-stopend"/></svg><span id="modeText">Hết bài thì dừng</span></button>
+    <button class="tbtn" id="btnShuffle" title="Chọn bài ngẫu nhiên" aria-label="Chọn bài ngẫu nhiên" aria-pressed="false"><svg><use href="#i-shuffle"/></svg></button>
+    <button class="tbtn primary" id="tbFolder" title="Mở cả thư mục (D)"><svg><use href="#i-folder"/></svg>Mở thư mục</button>
+    <button class="tbtn" id="tbFile" title="Mở một hoặc nhiều file (O)"><svg><use href="#i-file"/></svg>Mở file</button>
   </div>
 
   <div id="display">
-    <video id="video" playsinline></video>
-    <div id="audioView">
-      <div id="bigtime">
-        <div class="cur" id="btCur">00:00</div>
-        <div class="dur" id="btDur">00:00</div>
-        <div style="flex:1"></div>
-        <div id="meta"><span id="mEngine">—</span></div>
-      </div>
-      <div id="specwrap">
+    <div id="stage">
+      <video id="video" playsinline></video>
+      <div id="audioView">
+        <div id="bigtime"><span id="btCur">00:00</span><span id="btDur">/ 00:00</span><span id="bigState"></span></div>
+        <div id="trackName">Nhấn “Mở thư mục” hoặc kéo thả file vào đây</div>
         <canvas id="spectrum"></canvas>
-        <div id="miniBtns">
-          <button class="mini" id="mRepeat" title="Lặp danh sách">🔁</button>
-          <button class="mini" id="mShuffle" title="Ngẫu nhiên">🔀</button>
+      </div>
+      <div id="osd" role="status"></div>
+      <div id="undo" hidden>Đã mở danh sách mới <button class="tbtn" id="undoBtn">Hoàn tác</button></div>
+      <div id="cpanel" role="dialog" aria-label="Cài đặt">
+        <div class="phead"><b>Cài đặt</b><button class="ib sp" data-close="cpanel" title="Đóng (Esc)" aria-label="Đóng"><svg><use href="#i-close"/></svg></button></div>
+        <div class="cp-body">
+          <div class="cp-row"><span>Tua</span><button class="tbtn" id="skB30" data-need>Lùi 30 giây</button><button class="tbtn" id="skF30" data-need>Tới 30 giây</button></div>
+          <div class="cp-row"><span>Cao độ</span><button class="tbtn" id="spPitch" aria-pressed="true">Giữ cao độ: BẬT</button></div>
+          <div class="cp-row"><span>Âm thanh</span><span id="engineBadge">Chưa mở bài</span></div>
+          <div class="cp-note">Giữ cao độ: giọng đọc vẫn tự nhiên khi phát chậm.<br>
+            Phím tắt: <kbd>Space</kbd> phát/dừng · <kbd>←</kbd> <kbd>→</kbd> tua 5 giây · <kbd>[</kbd> <kbd>]</kbd> đặt A, B · <kbd>\</kbd> hủy lặp ·
+            <kbd>X</kbd> <kbd>C</kbd> chậm/nhanh · <kbd>Z</kbd> về 1.0× · <kbd>B</kbd> <kbd>N</kbd> bài trước/sau · <kbd>F</kbd> toàn màn hình</div>
         </div>
-        <div id="trackName">Nhấn “Mở thư mục” hoặc kéo thả file vào đây · Space: phát/dừng</div>
       </div>
     </div>
-    <div id="osd"></div>
+    <div id="plpanel">
+      <div class="phead"><b>Playlist</b><span id="pl-count"></span>
+        <button class="tbtn sp" id="plAdd" title="Nối thêm file, bài đang phát không bị ngắt"><svg><use href="#i-plus"/></svg>Thêm</button>
+        <button class="ib" data-close="plpanel" title="Đóng (L)" aria-label="Đóng Playlist"><svg><use href="#i-close"/></svg></button></div>
+      <div id="pl-empty">Danh sách trống.<br>Nhấn <b>Mở thư mục</b> ở góc trên,<br>hoặc kéo thả file nhạc vào cửa sổ.</div>
+      <div id="pl-items" role="listbox" aria-label="Playlist"></div>
+    </div>
   </div>
 
   <div id="seekrow">
-    <div id="seekwrap">
-      <div id="seekbar"><div id="abzone"></div><div id="played"></div><div id="seekthumb"></div>
-        <div class="abmark" id="markA"><span class="flag">A</span><span class="pin"></span></div>
-        <div class="abmark" id="markB"><span class="flag">B</span><span class="pin"></span></div>
+    <div id="seekwrap" role="slider" tabindex="0" aria-label="Vị trí phát" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+      <div id="seekbar"><div id="played"></div><div id="abzone"></div>
+        <div class="abmark" id="markA"><span>A</span></div><div class="abmark" id="markB"><span>B</span></div><div id="seekthumb"></div>
       </div>
       <div id="seektip"></div>
     </div>
-    <div id="volwrap">
-      <button id="btnMute" title="Tắt tiếng (M)">🔊</button>
-      <input type="range" class="yellow" id="vol" min="0" max="100" value="100" title="Âm lượng">
-    </div>
+    <button class="ib" id="btnMute" title="Tắt tiếng (M)" aria-label="Tắt tiếng (M)"><svg><use href="#i-vol"/></svg></button>
+    <input type="range" id="vol" min="0" max="100" value="100" title="Âm lượng" aria-label="Âm lượng">
   </div>
 
   <div id="ctlbar">
-    <button class="cbtn" id="btnPlay" title="Phát/Dừng (Space)">▶</button>
-    <button class="cbtn" id="btnStop" title="Dừng hẳn">■</button>
-    <button class="cbtn" id="btnPrev" title="Bài trước (B)">⏮</button>
-    <button class="cbtn" id="btnNext" title="Bài sau (N)">⏭</button>
-    <button class="cbtn" id="btnOpen" title="Mở file (O)">⏏</button>
-    <span id="timeinfo"><b id="tiCur">00:00:00</b>&nbsp;/&nbsp;<span id="tiDur">00:00:00</span></span>
-    <div id="abgroup">
-      <span id="abStatus">A·B</span>
-      <span class="timebox" id="abA">--:--:--</span>
-      <button class="gbtn" id="abSetA" title="Đặt điểm A ([)">A</button>
-      <span class="tilde">~</span>
-      <span class="timebox" id="abB">--:--:--</span>
-      <button class="gbtn" id="abSetB" title="Đặt điểm B (])">B</button>
-      <button class="gbtn" id="abUndo" title="Hủy lặp A-B (\)">Undo</button>
+    <div class="grp" id="transport">
+      <button class="cbtn" id="btnPlay" title="Phát (Space)" aria-label="Phát (Space)"><svg><use href="#i-play"/></svg></button>
+      <button class="cbtn" id="btnStop" data-need title="Dừng, về đầu bài" aria-label="Dừng, về đầu bài"><svg><use href="#i-stop"/></svg></button>
+      <button class="cbtn" id="btnPrev" data-need title="Bài trước (B)" aria-label="Bài trước"><svg><use href="#i-prev"/></svg></button>
+      <button class="cbtn" id="btnNext" data-need title="Bài sau (N)" aria-label="Bài sau"><svg><use href="#i-next"/></svg></button>
+      <button class="cbtn" id="btnBack5" data-need title="Lùi 5 giây (←)" aria-label="Lùi 5 giây">↺ 5s</button>
+      <button class="cbtn" id="btnFwd5" data-need title="Tới 5 giây (→)" aria-label="Tới 5 giây">5s ↻</button>
     </div>
-    <div class="right">
-      <button class="cbtn rate" id="rateChip" title="Tốc độ phát — bấm để về 1.0×">1.0×</button>
-      <button class="cbtn icon yellow" id="btnList" title="Danh sách phát (L)">📋</button>
-      <button class="cbtn icon" id="btnCtl" title="Control Panel (P)">⚙</button>
-      <button class="cbtn icon" id="btnMenu" title="Toàn màn hình (F)">☰</button>
+    <div class="grp" id="abgroup">
+      <button class="cbtn" id="abSetA" data-need title="Đặt điểm A tại chỗ đang nghe ([)" aria-label="Đặt điểm A">A</button><span class="time" id="abA">--:--</span>
+      <button class="cbtn" id="abSetB" data-need title="Đặt điểm B, bắt đầu lặp (])" aria-label="Đặt điểm B">B</button><span class="time" id="abB">--:--</span>
+      <button class="cbtn" id="abUndo" data-need title="Hủy lặp A-B (\)">Hủy lặp</button>
     </div>
+    <div class="grp" id="speed">
+      <button class="cbtn" id="spSlow" title="Chậm lại 0.1× (X)" aria-label="Chậm lại">−</button>
+      <button class="cbtn" id="rateChip" title="Tốc độ, bấm để về 1.0× (Z)" aria-label="Tốc độ, bấm để về 1.0×">1.0×</button>
+      <button class="cbtn" id="spFast" title="Nhanh lên 0.1× (C)" aria-label="Nhanh lên">+</button>
+    </div>
+    <div class="grp" id="views">
+      <button class="cbtn" id="btnList" title="Playlist (L)" aria-label="Playlist"><svg><use href="#i-list"/></svg></button>
+      <button class="cbtn" id="btnCtl" title="Cài đặt (P)" aria-label="Cài đặt"><svg><use href="#i-set"/></svg></button>
+      <button class="cbtn" id="btnFull" title="Toàn màn hình (F)" aria-label="Toàn màn hình"><svg><use href="#i-full"/></svg></button>
+    </div>
+    <span class="brk"></span>
   </div>
-</div>
-
-<!-- ===== Control Panel ===== -->
-<div class="panel" id="cpanel">
-  <div class="phead" data-drag="cpanel">
-    <span class="ptitle">Control Panel</span>
-    <div class="tools">
-      <div class="deco"></div>
-      <button class="pbtn" data-close="cpanel">✕</button>
-    </div>
-  </div>
-  <div id="cp-tabs">
-    <button class="tab" data-tab="audio">Audio</button>
-    <button class="tab" data-tab="video">Video</button>
-    <button class="tab" data-tab="subtitle">Subtitle</button>
-    <button class="tab active" data-tab="playback">Playback</button>
-  </div>
-  <div class="cp-body" data-body="audio">
-    <div class="cp-row"><span class="cp-label">Volume</span>
-      <input type="range" class="yellow" id="cpVol" min="0" max="100" value="100" title="Âm lượng">
-      <button class="gbtn w44" id="cpMute">Mute</button>
-    </div>
-    <div class="cp-row"><span class="cp-label">Bộ xử lý</span>
-      <span class="badge" id="engineBadge">chưa mở file</span>
-    </div>
-    <div class="cp-note">Bộ xử lý <b>Chất lượng cao</b> dùng thuật toán WSOLA tự cài, giữ nguyên
-      cao độ mà không làm rè tiếng khi phát chậm. File video dùng bộ giải mã hệ thống.
-      File <b>WMA</b> (kể cả file bị đổi đuôi thành .mp3) được app tự giải mã.</div>
-  </div>
-  <div class="cp-body" data-body="video">
-    <div class="cp-note">Video dùng bộ giải mã sẵn có của macOS — chưa có tùy chỉnh.</div>
-  </div>
-  <div class="cp-body" data-body="subtitle">
-    <div class="cp-note">Phụ đề sẽ được hỗ trợ ở phiên bản sau.</div>
-  </div>
-  <div class="cp-body active" data-body="playback">
-    <div class="cp-row"><span class="cp-label">Seek</span>
-      <button class="gbtn w70" id="skB30" title="Lùi 30s">⏪</button>
-      <button class="gbtn w70" id="skB5" title="Lùi 5s">◀</button>
-      <button class="gbtn w70" id="skF5" title="Tới 5s">▶</button>
-      <button class="gbtn w70" id="skF30" title="Tới 30s">⏩</button>
-    </div>
-    <div class="cp-row"><span class="cp-label">Speed</span>
-      <button class="gbtn w70" id="spSlow" title="Chậm lại 0.1× (X)">− 0.1</button>
-      <span class="timebox ratebox" id="spNow">1.0×</span>
-      <button class="gbtn w70" id="spFast" title="Nhanh lên 0.1× (C)">+ 0.1</button>
-      <button class="gbtn w70" id="spDef" title="Về 1.0× (Z)">Default</button>
-    </div>
-    <div class="cp-row"><span class="cp-label">Cao độ</span>
-      <button class="gbtn toggle on" id="spPitch">Giữ cao độ: BẬT</button>
-    </div>
-    <div class="cp-note" id="pitchNote">Giữ nguyên giọng đọc khi phát chậm. Với file nhạc, bộ xử lý
-      Chất lượng cao đảm nhiệm việc này nên tiếng vẫn sạch.</div>
-  </div>
-</div>
-
-<!-- ===== Playlist ===== -->
-<div class="panel open" id="plpanel">
-  <div class="phead" data-drag="plpanel">
-    <span class="ptitle">Playlist</span>
-    <div class="tools">
-      <button class="tbtn" id="plAdd" title="Nối thêm file vào danh sách, bài đang phát không bị ngắt">➕ Thêm</button>
-      <button class="pbtn" data-close="plpanel">✕</button>
-    </div>
-  </div>
-  <div id="pl-items"><div id="pl-empty">Danh sách trống.<br>Nhấn <b>📁 Mở thư mục</b> ở góc trên,<br>hoặc kéo thả file nhạc vào cửa sổ.</div></div>
 </div>
 
 <input type="file" id="fileInput" accept="audio/*,video/*,.wma,.asf,.m4b,.aif,.aiff,.caf,.flac,.opus,.mkv" multiple hidden title="Chọn file">
