@@ -2,7 +2,7 @@ name: Build macOS
 
 on:
   push:
-    paths: ['AikPlayer.html', 'main.js', 'preload.js', 'package*.json', 'build/**', 'scripts/**', 'tests/**', '.github/workflows/build-mac.yml']
+    paths: ['AikPlayer.html', 'macos/**', 'build/**', 'tests/**', '.github/workflows/build-mac.yml']
   workflow_dispatch:
 
 permissions:
@@ -13,17 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: macos-15
-    timeout-minutes: 20
+  chrome:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run dist:mac
+      - run: node tests/run-chrome.mjs
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: macos/build.sh
       - uses: actions/upload-artifact@v7
         with:
           name: AikPlayer-mac
@@ -31,8 +36,27 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # Cài từ chính file .dmg sẽ gửi đi, trên cả chip Apple lẫn Intel
-  smoke:
+  # Test trong WKWebView, trên cả chip Apple lẫn Intel
+  webkit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/webkit/run.sh
+        env:
+          SHOT: ${{ github.workspace }}/anh-webkit.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: anh-webkit-${{ matrix.os }}
+          path: anh-*.png
+
+  # Cài từ chính file .dmg sẽ gửi đi rồi mở một bài WMA như người nhận
+  install:
     needs: build
     strategy:
       fail-fast: false
@@ -42,9 +66,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
       - uses: actions/download-artifact@v8
         with:
           name: AikPlayer-mac
@@ -54,14 +75,20 @@ jobs:
           cp -R /tmp/aik/AikPlayer.app /Applications/
           hdiutil detach /tmp/aik
           codesign --verify --deep --strict --verbose=2 /Applications/AikPlayer.app
-          lipo -archs /Applications/AikPlayer.app/Contents/MacOS/AikPlayer | tee archs.txt
-          grep -q x86_64 archs.txt && grep -q arm64 archs.txt
-      - name: Mở app và phát thử WMA
-        env:
-          SMOKE_SHOT: smoke-${{ matrix.os }}.png
-        run: node scripts/smoke.mjs /Applications/AikPlayer.app/Contents/MacOS/AikPlayer
+          lipo /Applications/AikPlayer.app/Contents/MacOS/AikPlayer -verify_arch arm64 x86_64
+          du -sh /Applications/AikPlayer.app
+      - name: Mở bài WMA bằng app
+        run: |
+          open -a /Applications/AikPlayer.app tests/fixtures/wma-doi-duoi.mp3
+          sleep 6
+          screencapture -x anh-app.png
+          # Tên cửa sổ là tên bài; mở lỗi thì bắt đầu bằng "Lỗi:"
+          osascript -e 'tell application "System Events" to get name of window 1 of process "AikPlayer"' | tee ten.txt
+          grep -q '^wma-doi-duoi.mp3' ten.txt
+          sleep 4
+          pgrep -x AikPlayer
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: anh-${{ matrix.os }}
-          path: smoke-*.png
+          name: anh-app-${{ matrix.os }}
+          path: anh-*.png

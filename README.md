@@ -1,66 +1,19 @@
 # AikPlayer
 
-Trình phát nhạc/video kiểu PotPlayer, có lặp đoạn A-B — dùng cho giảng dạy và luyện nghe.
+Trình phát nhạc/video để dạy và luyện nghe: lặp đoạn A-B, phát chậm mà giọng vẫn tự nhiên, chữ đọc
+được từ cuối lớp.
 
-Dự án có **2 phiên bản**. Nếu máy Mac của bạn không cài gì cho lập trình, hãy dùng **Bản 1**.
+Có **2 cách dùng**, tính năng như nhau vì cả hai chạy cùng một file [AikPlayer.html](AikPlayer.html):
 
----
+| | Hợp với |
+|---|---|
+| **App macOS** (`.dmg`, chưa tới 1 MB) | Máy Mac, muốn double-click file nhạc là mở, hoặc gửi cho người khác |
+| **File `AikPlayer.html`** | Máy bất kỳ có Safari hoặc Chrome, kể cả Windows, không cài gì |
 
-## Bản 1 — `AikPlayer.html` (khuyên dùng cho macOS, không cần cài gì)
+## Cách 1: app macOS
 
-Toàn bộ ứng dụng nằm gọn trong **một file duy nhất**: [AikPlayer.html](AikPlayer.html).
-Không cần cài Node.js, không cần Terminal, không cần quyền quản trị.
-
-### Cách chuyển sang MacBook
-
-Chọn 1 trong các cách sau để đưa **duy nhất file `AikPlayer.html`** sang Mac:
-
-- **AirDrop** — nhanh nhất nếu bạn có sẵn iPhone/máy Mac khác
-- **iCloud Drive / Google Drive / Dropbox** — tải file lên, rồi tải về trên Mac
-- **USB** — chép file vào USB rồi cắm sang Mac
-- **Tự gửi email cho chính mình** — đính kèm file, mở mail trên Mac rồi tải về
-
-### Cách sử dụng trên Mac
-
-1. **Double-click** vào file `AikPlayer.html` → Safari tự mở ứng dụng lên.
-2. Nhấn nút **📁 Mở thư mục** ở góc trên bên phải, chọn thư mục chứa các file MP3.
-   (Safari sẽ hỏi xác nhận "Upload" — chọn **Upload** là được. File **không** hề được gửi
-   đi đâu cả, mọi thứ chạy hoàn toàn trong máy bạn.)
-3. Hoặc đơn giản hơn: **kéo thả** file/thư mục nhạc thẳng vào cửa sổ.
-4. **Double-click vào một bài trong Playlist** để phát bài đó.
-5. Muốn nối thêm file: nhấn **➕ Thêm** trên bảng Playlist, hoặc thả file/thư mục vào bảng đó.
-   Thả vào chỗ khác trong cửa sổ thì danh sách cũ được thay bằng danh sách mới.
-
-> **Mẹo:** kéo file `AikPlayer.html` vào thanh Dock hoặc bấm `Cmd + D` để lưu vào Bookmark,
-> lần sau mở nhanh hơn. Nếu Safari gặp trục trặc, chuột phải vào file →
-> **Open With → Google Chrome** cũng chạy y hệt.
-
----
-
-## Bản 2 — Ứng dụng Electron (cần cài Node.js)
-
-Bản này chạy **đúng cùng một file** `AikPlayer.html` trong một cửa sổ ứng dụng riêng, nên
-tính năng và chất lượng âm thanh giống hệt bản 1 — chỉ khác là có cửa sổ riêng thay vì
-chạy trong trình duyệt.
-
-```bash
-cd AudioApp
-npm install
-npm start
-```
-
-### Đóng gói thành `.dmg` để gửi cho người khác
-
-Bản build chỉ tạo được trên macOS. Không có máy Mac thì để GitHub Actions làm: workflow
-**Build macOS** tự chạy mỗi khi đẩy code lên, rồi mở thử app trên cả máy Mac chip Apple lẫn Intel.
-Vào tab **Actions → Build macOS →** lần chạy mới nhất, tải mục **AikPlayer-mac** (file zip chứa `.dmg`).
-
-Có máy Mac thì chạy `npm run dist:mac`, kết quả nằm trong thư mục `dist/`.
-
-### Hướng dẫn cho người nhận
-
-File `.dmg` chạy trên cả Mac chip Apple và Mac Intel, macOS 11 trở lên. App không có chữ ký trả phí
-của Apple, nên **lần mở đầu tiên** macOS sẽ chặn và cần cho phép bằng tay:
+Chạy trên Mac chip Apple và Mac Intel, macOS 12 trở lên. App không có chữ ký trả phí của Apple, nên
+**lần mở đầu tiên** macOS sẽ chặn và cần cho phép bằng tay:
 
 1. Mở file `.dmg`, kéo **AikPlayer** vào thư mục **Applications**.
 2. Mở AikPlayer. macOS báo không xác minh được app → nhấn **Done** (đừng nhấn *Move to Trash*).
@@ -70,9 +23,31 @@ của Apple, nên **lần mở đầu tiên** macOS sẽ chặn và cần cho ph
 
 Trên macOS 14 trở về trước có thể làm nhanh hơn: chuột phải vào app → **Open** → **Open**.
 
----
+Muốn mở nhạc bằng app: chuột phải vào file hoặc thư mục trong Finder → **Open With → AikPlayer**.
 
-## Phím tắt (cả hai bản)
+### Tạo file `.dmg`
+
+Mỗi lần đẩy code lên, workflow **Build macOS** tạo file `.dmg`, chạy test trong app trên máy Mac chip
+Apple lẫn Intel, rồi cài thử. Vào tab **Actions → Build macOS →** lần chạy mới nhất, tải mục
+**AikPlayer-mac** (file zip chứa `.dmg`). Có máy Mac thì chạy `macos/build.sh`, kết quả nằm trong `dist/`.
+
+## Cách 2: mở file `AikPlayer.html`
+
+Chép duy nhất file này sang máy cần dùng (AirDrop, USB, Google Drive…) rồi double-click. Safari hỏi
+“Upload” khi chọn thư mục thì cứ chọn **Upload**: file không được gửi đi đâu, mọi thứ chạy trong máy.
+Chrome không cho trang mở kiểu này đọc thư mục kéo thả; khi đó hãy dùng nút **Mở thư mục**.
+
+## Cách dùng
+
+1. Nhấn **Mở thư mục** (góc trên bên phải), hoặc kéo thả file vào cửa sổ. Mở nhiều bài thì bài đầu được
+   nạp sẵn và **chờ bạn bấm ▶**; mở đúng một file thì phát luôn.
+2. **Double-click** một bài trong Playlist để phát. Nút ✕ (hoặc phím `Delete`) bỏ bài khỏi danh sách.
+3. Nối thêm file: nhấn **Thêm** trên Playlist, hoặc thả file vào Playlist. Thả chỗ khác là mở danh sách
+   mới; lỡ tay thì nhấn **Hoàn tác** trong 8 giây.
+4. Nút ở góc trên chọn việc khi hết bài: **Hết bài thì dừng** (mặc định), **Phát cả danh sách** (file
+   hỏng được báo rồi bỏ qua), hoặc **Lặp bài này**.
+
+## Phím tắt
 
 | Phím | Chức năng |
 |---|---|
@@ -84,10 +59,10 @@ Trên macOS 14 trở về trước có thể làm nhanh hơn: chuột phải và
 | `[` | Đặt **điểm A** (đầu đoạn lặp) |
 | `]` | Đặt **điểm B** (cuối đoạn lặp) |
 | `\` | Hủy lặp A-B |
-| `F` hoặc `Enter` | Toàn màn hình |
+| `F` hoặc `Enter` | Toàn màn hình (`Esc` để thoát) |
 | `M` | Tắt tiếng |
 | `O` / `D` | Mở file / Mở thư mục |
-| `L` / `P` | Ẩn hiện Playlist / Control Panel |
+| `L` / `P` | Ẩn hiện Playlist / Cài đặt |
 | `B` / `N` (hoặc `PageUp` / `PageDown`) | Bài trước / Bài sau |
 | `C` / `X` | Tăng / Giảm tốc độ **0.1×** mỗi lần |
 | `Z` | Đặt lại tốc độ về 1.0× |
@@ -96,60 +71,60 @@ Trên macOS 14 trở về trước có thể làm nhanh hơn: chuột phải và
 ## Phát chậm: giữ nguyên cao độ mà tiếng vẫn sạch
 
 Tốc độ phát chỉnh theo bước **0.1×**, trong khoảng **0.5× – 2.0×**. Tốc độ hiện tại luôn
-hiển thị ở góc phải thanh điều khiển; bấm vào đó để về ngay 1.0×.
+hiển thị giữa hai nút **−** và **+**; bấm vào đó để về ngay 1.0×.
 
-Bộ co giãn thời gian sẵn có của trình duyệt làm **nhoè tiếng** khi phát chậm. Vì vậy với file
-nhạc, ứng dụng không dùng nó nữa mà tự cài thuật toán **WSOLA** (thuật toán mà mpv và VLC
-dùng) chạy trong AudioWorklet — API chuẩn của Safari.
+Với file nhạc, ứng dụng không dùng bộ co giãn có sẵn của trình duyệt mà tự phân tích phổ và giãn từng
+họa âm của giọng, nên tiếng không bị rè. Riêng phụ âm bật (t, k, p…) được chép đúng tốc độ gốc để nghe
+rõ; phần giãn dồn vào nguyên âm và khoảng lặng.
 
-Kết quả đo trên âm thanh thật do ứng dụng phát ra (tỉ lệ tiếng lem vào vùng đáng lẽ im lặng,
-chuẩn đối chiếu 25%, càng thấp càng sạch):
+Đo trên giọng tổng hợp, so với bản chậm chuẩn tính được chính xác (tiếng lọt vào giữa các họa âm, càng
+thấp càng sạch):
 
-| Tốc độ | AikPlayer (WSOLA) | Trình duyệt |
+| Tốc độ | Hiện tại | Bản trước (WSOLA) |
 |---|---|---|
-| 0.7× | **23.1% / 24.5%** — sạch | 32.7% / 32.9% — nhoè rõ |
-| 0.5× | **27.1% / 26.5%** — sạch | 29.6% / 30.1% — nhoè |
-| 1.0× | 26.4% — chép thẳng, không biến đổi | — |
+| 0.7× | **0,1 dB** | 5,1 dB |
+| 0.5× | **1,4 dB** | 12,9 dB |
 
-*(hai số = tín hiệu tone / tín hiệu nhiễu trắng mô phỏng phụ âm)*
+Đây là số đo trên giọng tổng hợp; với bài thật hãy tin tai mình. Phụ âm bật ở cả hai tốc độ vẫn sắc bằng
+bản gốc. Khi lặp A-B, file nhạc dừng đúng tại B và nhỏ dần trong 6 ms cuối để không có tiếng "tách";
+video thì có thể lọt thêm một đoạn rất ngắn sau B. Ở đúng 1.0× dữ liệu được chép thẳng, không biến đổi.
 
-Nhờ đó bạn cứ để **Giữ cao độ BẬT** ở mọi tốc độ: giọng đọc vẫn đúng cao độ gốc mà không rè.
-Ở đúng 1.0× dữ liệu được chép thẳng nên không hề bị thuật toán nào đụng vào.
+Nhờ đó bạn cứ để **Giữ cao độ BẬT** ở mọi tốc độ: giọng đọc vẫn đúng cao độ gốc.
 
-Nút **“Giữ cao độ”** (⚙ Control Panel → Playback, hoặc phím `V`) khi **TẮT** sẽ chuyển sang
+Nút **“Giữ cao độ”** (bảng Cài đặt, hoặc phím `V`) khi **TẮT** sẽ chuyển sang
 đổi tần số lấy mẫu — giọng trầm/cao theo tốc độ như băng cassette. Lựa chọn được ghi nhớ
 cho lần mở sau. Đổi bài không làm mất tốc độ đang chọn.
 
-Nhãn **Bộ xử lý** trong ⚙ Control Panel → Audio cho biết đang dùng bộ nào:
+Dòng **Âm thanh** trong bảng Cài đặt cho biết đang dùng bộ nào:
 
-- **Chất lượng cao (WSOLA)** — file nhạc, thuật toán tự cài.
-- **Bộ giải mã hệ thống** — file video, hoặc file nhạc quá lớn (trên 300 MB) / định dạng
-  không giải mã được. Riêng trường hợp này, phát chậm vẫn có thể rè và tắt “Giữ cao độ” là
-  cách khắc phục.
+- **Chất lượng cao**: file nhạc, thuật toán tự cài.
+- **Bộ giải mã hệ thống**: file video, nhạc dài hơn 30 phút (để không chiếm hết bộ nhớ; trừ WMA), hoặc định dạng
+  app không tự giải mã được. Khi đó phát chậm có thể hơi rè; tắt “Giữ cao độ” là hết.
 
-## Lặp đoạn A-B — dấu hiệu nhận biết
+## Lặp đoạn A-B
 
-Khi luyện nghe một đoạn ngắn, bạn sẽ thấy rõ mình đã cắt đúng chưa:
-
-1. Nhấn **A** → cờ vàng chữ **A** cắm lên thanh tua, ô thời gian sáng vàng.
-2. Nhấn **B** → cờ **B** xuất hiện, **cả đoạn A→B được tô vàng** trên thanh tua,
-   và đèn báo chuyển từ `A·B` (xám) sang **`LOOP` nhấp nháy vàng**.
-3. Nhấn **Undo** để hủy.
-
-Nếu đặt điểm B nhầm trước điểm A, ứng dụng sẽ báo lỗi rõ ràng thay vì im lặng bỏ qua.
+1. Nhấn **A** ở đầu đoạn: cờ **A** cắm lên thanh tua.
+2. Nhấn **B** ở cuối đoạn: cả đoạn được tô vàng, và dòng **LẶP … → …** nhấp nháy cạnh đồng hồ lớn.
+3. Nhấn **Hủy lặp** để thôi. Đặt B trước A, hoặc đoạn ngắn hơn 0,2 giây, thì app báo rõ thay vì im lặng.
 
 ## Định dạng hỗ trợ
 
-Dùng bộ giải mã của trình duyệt (bản 1) hoặc của Electron (bản 2): MP3, M4A, AAC, WAV, FLAC, OGG,
-MP4, MOV, M4V, WebM. Riêng AIFF và CAF chỉ phát được khi mở bản 1 bằng Safari.
+Dùng bộ giải mã của Safari (app macOS cũng vậy) hoặc của trình duyệt bạn mở: MP3, M4A, AAC, WAV, FLAC,
+MP4, MOV, M4V. AIFF và CAF cần Safari hoặc app macOS. OGG và WebM tùy phiên bản macOS; Chrome thì phát được.
 
 **WMA** (v1/v2) do app tự giải mã, vì Safari và Chrome đều không đọc được. App nhận diện theo nội dung
 file, nên file WMA bị đổi đuôi thành `.mp3` vẫn phát bình thường. WMA Pro, Lossless, Voice và file có
-khóa bản quyền (DRM) thì chưa hỗ trợ; app sẽ báo rõ lý do. Bộ giải mã viết lại theo FFmpeg (LGPL 2.1+).
+khóa bản quyền (DRM), hoặc dài hơn 60 phút, thì chưa hỗ trợ; app sẽ báo rõ lý do. Bộ giải mã viết lại theo FFmpeg (LGPL 2.1+).
 
 File MKV/HEVC có thể không phát được — đó là giới hạn của trình duyệt, không phải lỗi ứng dụng.
 
 ## Riêng tư
 
 Mọi thứ chạy hoàn toàn trong máy bạn. Ứng dụng không kết nối mạng, không gửi file đi đâu,
-không thu thập dữ liệu. Chỉ có mức âm lượng và lựa chọn “Giữ cao độ” được lưu lại trên máy.
+không thu thập dữ liệu. Chỉ có mức âm lượng, chế độ hết bài và lựa chọn “Giữ cao độ” được lưu lại trên máy.
+
+## Chạy test
+
+`node tests/run-chrome.mjs` (cần Chrome và Node.js 22 trở lên), và `tests/webkit/run.sh` trên máy Mac.
+
+Vỏ Electron cũ (`main.js`, `preload.js`, `package.json`) vẫn còn trong repo nhưng app macOS không dùng tới.
