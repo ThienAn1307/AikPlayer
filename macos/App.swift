@@ -55,16 +55,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     // Double-click trong Finder, "Open With", hoặc thả vào biểu tượng ở Dock
     func application(_ app: NSApplication, open urls: [URL]) {
-        waiting = urls
+        waiting += urls
         if ready { openWaiting() }
     }
 
     func openWaiting() {
         guard !waiting.isEmpty else { return }
-        let isFolder = (try? waiting[0].resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-        handOver = isFolder ? [waiting[0]] : waiting
+        // Ô chọn thư mục nhận được cả file lẻ, còn ô chọn file thì không nhận thư mục
+        let hasFolder = waiting.contains { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false }
+        handOver = waiting
         waiting = []
-        webView.evaluateJavaScript("pick(\(isFolder), false)")
+        webView.evaluateJavaScript("pick(\(hasFolder), false)") { [weak self] _, error in
+            guard let error = error else { return }
+            self?.handOver = nil               // không để lần bấm "Mở file" sau nhận nhầm các file này
+            NSApp.presentError(error)
+        }
     }
 
     func webView(_ view: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -92,7 +97,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
 
     // Trang chết (hết bộ nhớ) thì nạp lại, không để cửa sổ trắng
-    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { load() }
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        load()
+        let alert = NSAlert()
+        alert.messageText = "AikPlayer vừa phải tải lại"
+        alert.informativeText = "Có thể máy hết bộ nhớ khi mở một file quá lớn. Hãy mở lại danh sách bài."
+        alert.beginSheetModal(for: window)
+    }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.body as? String {

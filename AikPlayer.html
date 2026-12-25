@@ -238,15 +238,16 @@
   </div>
 </div>
 
-<input type="file" id="fileInput" accept="audio/*,video/*,.wma,.asf,.m4b,.aif,.aiff,.caf,.flac,.opus,.mkv" multiple hidden title="Chọn file">
+<input type="file" id="fileInput" accept="audio/*,video/*,.wma,.asf,.m4b,.aif,.aiff,.caf,.flac,.opus,.mkv,.wmv,.flv,.ape,.amr" multiple hidden title="Chọn file">
 <input type="file" id="dirInput" webkitdirectory directory multiple hidden title="Chọn thư mục">
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const video = $('video');
-const MEDIA_RE = /\.(mp3|mp2|mpga|m4a|m4b|aac|flac|wav|aiff?|aifc|caf|ogg|opus|oga|wma|asf|mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
-const VIDEO_RE = /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
+// Cả những loại trình duyệt chưa chắc phát được: cứ đưa vào danh sách rồi báo lỗi rõ, hơn là lặng lẽ bỏ qua
+const MEDIA_RE = /\.(amr|ape|ac3|mka|midi?|wmv|3gp|3g2|mpe?g|flv|mp3|mp2|mpga|m4a|m4b|aac|flac|wav|aiff?|aifc|caf|ogg|opus|oga|wma|asf|mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
+const VIDEO_RE = /\.(wmv|3gp|3g2|mpe?g|flv|mp4|m4v|mov|webm|mkv|avi|ogv)$/i;
 
 /* ==========================================================================
    WSOLA — co giãn thời gian giữ nguyên cao độ.
@@ -439,7 +440,7 @@ class AikHQ extends AudioWorkletProcessor {
     this.port.onmessage = ({ data: d }) => {
       if (d.t === 'load') { this.w.setData(d.chans.map(b => new Float32Array(b)), d.len); this.seekId = d.id; }
       else if (d.t === 'set') Object.assign(this.st, d.st);
-      else if (d.t === 'seek') { this.w.seek(d.sec * sampleRate); this.seekId = d.id; }
+      else if (d.t === 'seek') { this.w.seek(d.sec * sampleRate); this.seekId = d.id; this.st.playing = d.playing; }
       else if (d.t === 'dispose') this.dead = true;
     };
   }
@@ -848,7 +849,7 @@ async function decodeWma(buf, alive) {
   if (f.ch < 1 || f.ch > 2 || f.align < 16 || f.sr < 8000 || f.sr > 50000 || f.bitRate < 4000 || !a.data)
     throw new Error('file WMA bị hỏng');
   if (a.duration > WMA_MAX_SEC) throw new Error('file WMA dài quá 60 phút, hãy cắt nhỏ file');
-  const dec = new WmaDecoder(f), max = Math.min(WMA_MAX_SEC, a.duration * 1.2 + 10) * f.sr;
+  const dec = new WmaDecoder(f), max = (a.duration ? Math.min(WMA_MAX_SEC, a.duration * 1.2 + 10) : WMA_MAX_SEC) * f.sr;
   let chans = Array.from({ length: f.ch }, () => new Float32Array(Math.min(max, (a.duration + 1) * f.sr) + dec.FL));
   let len = -2 * dec.FL, bad = 0, t0 = performance.now();   // hai khối đầu là phần đệm của bộ mã hóa: bỏ
   const emit = fr => {
@@ -869,14 +870,23 @@ async function decodeWma(buf, alive) {
   }
   emit(dec.c.map(c => c.over));                        // nửa khối cuối còn nằm trong bộ đệm ghép
   if (len <= 0 || bad > total / 2) throw new Error('file WMA bị hỏng');
-  return { sr: f.sr, chans: chans.map(c => c.subarray(0, len)), bad: (bad + a.bad) / total };
+  return { sr: f.sr, chans: chans.map(c => c.subarray(0, len)), bad: (bad + a.bad) / total, missing: a.duration - len / f.sr };
 }
 
 /* ================== Bộ máy phát chất lượng cao ================== */
 const MAX_PCM_SEC = 1800;                              // dài hơn 30 phút: giải nén ra quá 600 MB, để thẻ <video> phát
+// Một file kẹt (ổ mạng, iCloud chưa tải xong) không được chặn mọi bài sau nó
+function withTimeout(p, ms) {
+  let t;
+  return Promise.race([p, new Promise((_, no) => { t = setTimeout(no, ms, new Error('mở quá lâu, hãy thử lại hoặc chép file về máy')); })]).finally(() => clearTimeout(t));
+}
+async function read(blob) {
+  try { return await blob.arrayBuffer(); }
+  catch { throw new Error('không đọc được file (đã bị chuyển chỗ, bị xóa, hoặc chưa tải về từ iCloud)'); }
+}
 const engine = {
   ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null, elSrc: null,
-  worklet: false, ready: null, queue: Promise.resolve(), warn: '',
+  worklet: false, ready: null, queue: Promise.resolve(), warn: '', timeout: 45000,
   duration: 0, position: 0, ended: false, seekId: 0,
   st: { playing: false, rate: 1, stretch: true, a: -1, b: -1 },
   onended: null,
@@ -909,22 +919,20 @@ const engine = {
   // Mỗi lúc chỉ giải mã một file; lượt nào bị đổi bài trước khi tới phiên thì bỏ luôn.
   // true: đã nạp; false: nhường cho thẻ <video>. Ném Error khi biết chắc lý do không phát được.
   load(file, alive, sec) {
-    const run = () => alive() ? this.decode(file, alive, sec) : false;
+    const run = () => {
+      let late = false;
+      return alive() && withTimeout(this.decode(file, () => alive() && !late, sec), this.timeout).catch(e => { late = true; throw e; });
+    };
     return this.queue = this.queue.then(run, run);
   },
   async decode(file, alive, sec) {
+    this.warn = '';
     if (!(await this.ensure())) return false;
-    let raw;
-    try {
-      const wma = !!parseAsf(await file.slice(0, 1 << 16).arrayBuffer(), true);   // xét nội dung, không tin đuôi file
-      if (!wma && (sec > MAX_PCM_SEC || file.size > (sec ? 400 : 60) * 2 ** 20)) return false;
-      raw = await file.arrayBuffer();
-      if (!alive()) return false;
-      if (wma) return await this.decodeWma(raw, alive);
-    } catch (e) {
-      if (e instanceof DOMException) throw new Error('không đọc được file (đã bị chuyển chỗ, hoặc chưa tải về từ iCloud)');
-      throw e;
-    }
+    const wma = !!parseAsf(await read(file.slice(0, 1 << 16)), true);   // xét nội dung, không tin đuôi file
+    if (!wma && (sec > MAX_PCM_SEC || file.size > (sec ? 400 : 60) * 2 ** 20)) return false;
+    const raw = await read(file);
+    if (!alive()) return false;
+    if (wma) return this.decodeWma(raw, alive);
     let ab;
     try {
       ab = await new Promise((res, rej) => {
@@ -937,21 +945,28 @@ const engine = {
   async decodeWma(raw, alive) {
     const w = await decodeWma(raw, alive), sr = this.ctx.sampleRate;
     if (!w) return false;
-    this.warn = w.bad > 0.01 ? 'File WMA bị hỏng một phần, có thể bị mất tiếng ở vài chỗ' : '';
     const len = w.chans[0].length;
-    if (w.sr === sr) return this.attach({ length: len, duration: len / sr, numberOfChannels: w.chans.length, getChannelData: c => w.chans[c] });
+    const warn = w.missing > 1 ? 'File WMA bị thiếu phần cuối, chỉ còn ' + fmt(len / w.sr) + ' trên ' + fmt(w.missing + len / w.sr)
+      : w.bad > 0.01 ? 'File WMA bị hỏng một phần, có thể bị mất tiếng ở vài chỗ' : '';
+    if (w.sr === sr) { this.warn = warn; return this.attach({ length: len, duration: len / sr, numberOfChannels: w.chans.length, getChannelData: c => w.chans[c] }); }
     const off = new OfflineAudioContext(w.chans.length, Math.ceil(len * sr / w.sr), sr);
     const buf = off.createBuffer(w.chans.length, len, w.sr), src = off.createBufferSource();
     w.chans.forEach((x, c) => buf.getChannelData(c).set(x));
     src.buffer = buf; src.connect(off.destination); src.start();
     const ab = await off.startRendering();            // máy Mac thường chạy 48 kHz, file là 44.1 kHz
-    return alive() && this.attach(ab);
+    if (!alive()) return false;
+    this.warn = warn;
+    return this.attach(ab);
   },
 
   attach(ab) {
     this.detach();
     const nch = Math.min(2, ab.numberOfChannels), pad = Math.ceil(this.ctx.sampleRate / 10);
     const chans = Array.from({ length: nch }, (_, c) => { const x = new Float32Array(ab.length + pad); x.set(ab.getChannelData(c)); return x; });
+    // Âm thanh vòm: trộn kênh giữa (thường là giọng nói) và kênh sau vào trái/phải. 4 kênh: L R SL SR; 6 kênh: L R C LFE SL SR
+    const n = ab.numberOfChannels, extra = n === 6 ? [[2, 0], [2, 1], [4, 0], [5, 1]] : n === 4 ? [[2, 0], [3, 1]]
+      : Array.from({ length: Math.max(0, n - 2) * 2 }, (_, i) => [2 + (i >> 1), i & 1]);
+    for (const [from, to] of extra) { const a = ab.getChannelData(from), x = chans[to]; for (let i = 0; i < a.length; i++) x[i] += a[i] * 0.7071; }
     if (this.worklet) {
       this.node = new AudioWorkletNode(this.ctx, 'aik-hq', {
         numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [nch], processorOptions: { channels: nch } });
@@ -992,7 +1007,8 @@ const engine = {
   set(st) { Object.assign(this.st, st); this.post({ t: 'set', st: this.sampleState() }); },
   seek(sec) {
     this.position = sec; this.ended = false;
-    this.post({ t: 'seek', sec, id: ++this.seekId });
+    // Gửi kèm playing: worklet có thể vừa tự dừng vì hết bài mà tin 'ended' chưa kịp tới đây
+    this.post({ t: 'seek', sec, id: ++this.seekId, playing: this.st.playing });
     if (this.wsola) this.wsola.seek(sec * this.ctx.sampleRate);
   },
   play() {
@@ -1030,7 +1046,7 @@ const player = {
   },
   play() {
     if (this.mode === 'engine') engine.play();
-    else if (this.mode === 'element') { engine.resume(); video.play().catch(() => {}); }
+    else if (this.mode === 'element') { engine.resume(); video.play().catch(videoFailed); }
   },
   pause() { if (this.mode === 'engine') engine.pause(); else video.pause(); }
 };
@@ -1126,7 +1142,7 @@ function renderPlaylist() {
     row.querySelector('.num').textContent = i + 1;
     row.querySelector('.name').textContent = item.name;
     row.querySelector('.dir').textContent = manyDirs ? item.dir : '';
-    row.ondblclick = () => playIndex(i);
+    row.ondblclick = e => { if (!e.target.closest('.del')) playIndex(i); };   // bấm nhanh hai nút ✕ liền nhau không phải là chọn bài
     row.querySelector('.del').onclick = () => removeAt(i);
     row.onkeydown = e => {
       const go = { ArrowDown: i + 1, ArrowUp: i - 1 }[e.key];
@@ -1152,6 +1168,7 @@ function removeAt(i) {
 }
 // Gỡ bài đang mở, bỏ luôn lượt đang nạp dở
 function unload() {
+  clearTimeout(skipTimer);
   ++loadSeq; loading = false; current = -1;
   player.pause(); player.mode = 'none'; engine.detach(); clearAB(true);
   $('stage').classList.remove('video-mode');
@@ -1189,23 +1206,26 @@ function setPlaylist(files, append) {
   }
 }
 
+let skipTimer = null;
 function fail(item, reason, auto) {
-  loading = false;
+  loading = false; drawState();
   player.mode = 'none'; engine.detach();
   item.err = 'Không phát được: ' + reason;
   $('trackName').textContent = item.name + ' — ' + item.err;
   $('trackName').classList.add('bad');
+  document.title = 'Lỗi: ' + item.name;
   $('stage').classList.remove('video-mode');
   showDur(item); updateBadge();
   // Đang phát cả danh sách thì báo rồi sang bài sau; cả danh sách đều hỏng thì thôi
-  const skip = auto && playMode === 'all' && ++failRun < playlist.length, seq = loadSeq;
+  const skip = auto && playMode === 'all' && ++failRun < playlist.length;
   osd(item.err + (skip ? '. Sang bài sau…' : ''), 4000);
-  if (skip) setTimeout(() => { if (seq === loadSeq) next(true); }, 2000);
+  if (skip) skipTimer = setTimeout(next, 2000, true, wantPlay);   // bài chưa được bấm phát thì bài thay nó cũng chờ
 }
 
 async function playIndex(i, { play = true, at = 0, auto = false } = {}) {
   const item = playlist[i];
   if (!item) return;
+  clearTimeout(skipTimer);
   const seq = ++loadSeq, alive = () => seq === loadSeq;
   // Dừng bài cũ ngay: để nó chạy tiếp trong lúc giải mã bài mới thì nó có thể phát hết rồi tự nhảy bài
   player.pause(); player.mode = 'none';
@@ -1215,14 +1235,14 @@ async function playIndex(i, { play = true, at = 0, auto = false } = {}) {
   $('trackName').textContent = item.name; $('trackName').classList.remove('bad');
   document.title = item.name + ' — AikPlayer';
   $('stage').classList.remove('video-mode');
-  markCurrent(); showDur(item);
+  markCurrent(); showDur(item); drawState(); updateBadge();
 
   const file = item.file;
   let useEngine = false;
   try {
     if (!file.size) throw new Error('file rỗng (0 byte), hãy tải hoặc chép lại file');
-    if (!VIDEO_RE.test(item.name)) {
-      osd('Đang mở ' + item.name, 5000);
+    if (VIDEO_RE.test(item.name)) await read(file.slice(0, 1));
+    else {
       if (item.dur === undefined) { item.dur = await probe(file).catch(() => 0); showDur(item); }
       useEngine = await engine.load(file, alive, item.dur);
     }
@@ -1245,31 +1265,33 @@ async function playIndex(i, { play = true, at = 0, auto = false } = {}) {
     video.currentTime = at;
     applyRateToElement();
     // Đợi biết chắc file mở được rồi mới báo là đang phát
-    const err = await new Promise(res => {
+    const err = await withTimeout(new Promise(res => {
       video.onloadedmetadata = () => res(null);
       video.onerror = () => res('file bị hỏng hoặc định dạng chưa hỗ trợ');
-    });
+    }), engine.timeout).catch(e => e.message);
     if (!alive()) return;
     if (err) { fail(item, err, auto || !play); return; }
     item.dur = player.duration; showDur(item);
     $('stage').classList.toggle('video-mode', video.videoWidth > 0);
   }
   loading = false; failRun = 0;
-  applyVolume(); updateBadge();
+  applyVolume(); updateBadge(); drawState();
   osd(engine.warn || (wantPlay ? 'Đang phát ' : 'Đã sẵn sàng: ') + item.name, engine.warn ? 5000 : 1600);
   engine.warn = '';
   if (!wantPlay) return;
   player.play();
+  if (!volume || muted) osd('Đang tắt tiếng, nhấn M để bật', 4000);
   setTimeout(() => {                               // Safari chặn tiếng khi chưa có cú bấm nào (vd. vừa kéo thả file)
     if (alive() && wantPlay && engine.blocked) osd('Trình duyệt đang chặn tiếng, nhấn ▶ hoặc Space để nghe', 6000);
   }, 700);
+  if (!useEngine) setTimeout(() => { const m = alive() && player.mode === 'element' && missingTrack(item); if (m) osd(m, 5000); }, 1500);
 }
-function next(auto = false) {
+function next(auto = false, play = true) {
   const n = playlist.length;
   if (!n) return;
   let i = shuffle && n > 1 ? (current + 1 + Math.floor(Math.random() * (n - 1))) % n : current + 1;
   if (i >= n) { if (playMode !== 'all') { osd('Đây là bài cuối danh sách'); return; } i = 0; }
-  playIndex(i, { auto });
+  playIndex(i, { auto, play });
 }
 const prev = () => playIndex(Math.max(0, current - 1));
 function onEnded() {
@@ -1284,6 +1306,7 @@ video.addEventListener('ended', () => { if (player.mode === 'element') onEnded()
 
 const MODES = { stop: ['stopend', 'Hết bài thì dừng'], all: ['all', 'Phát cả danh sách'], one: ['one', 'Lặp bài này'] };
 function setMode(m) {
+  clearTimeout(skipTimer);
   playMode = MODES[m] ? m : 'stop'; store('mode', playMode);
   setIcon($('btnMode'), MODES[playMode][0]);
   setText('modeText', MODES[playMode][1]);
@@ -1291,6 +1314,19 @@ function setMode(m) {
 function updateBadge() {
   setText('engineBadge', player.mode === 'engine' ? 'Chất lượng cao' + (engine.worklet ? '' : ' (dự phòng)')
     : player.mode === 'element' ? 'Bộ giải mã hệ thống' : 'Chưa mở bài');
+}
+
+// Video mở được nhưng hỏng ở giữa: trình duyệt dừng hẳn mà không nói gì
+function videoFailed(e) {
+  if (loading || player.mode !== 'element' || e.name === 'AbortError' || e.name === 'NotAllowedError') return;   // bị đổi bài / bị chặn tiếng: báo ở chỗ khác
+  fail(playlist[current], 'file bị hỏng ở phút ' + fmt(video.currentTime), true);
+}
+video.addEventListener('error', videoFailed);
+// Mở được vỏ file nhưng không giải mã được hình hoặc tiếng bên trong
+function missingTrack(item) {
+  if (VIDEO_RE.test(item.name) && !video.videoWidth) return 'Chỉ có tiếng: file không có hình, hoặc kiểu hình chưa được hỗ trợ';
+  const silent = video.audioTracks ? !video.audioTracks.length : video.webkitAudioDecodedByteCount === 0;
+  return silent && video.currentTime > 0.5 ? 'Video không có tiếng, hoặc kiểu tiếng chưa được hỗ trợ' : '';
 }
 
 /* ================== Phổ âm thanh ================== */
@@ -1340,7 +1376,7 @@ function togglePlay() {
   player.paused ? player.play() : player.pause();
 }
 function stopAll() {
-  wantPlay = false;
+  wantPlay = false; clearTimeout(skipTimer);
   if (loading) { osd('Mở xong sẽ chờ'); return; }
   if (player.mode === 'none') return;
   player.pause(); player.currentTime = 0; osd('Đã dừng, về đầu bài');
@@ -1364,7 +1400,11 @@ function setVolume(v, show = true) {
   applyVolume(); store('volume', volume);
   if (show) osd('Âm lượng ' + Math.round(volume * 100) + '%');
 }
-function toggleMute() { muted = !muted; applyVolume(); osd(muted ? 'Đã tắt tiếng' : 'Đã bật tiếng'); }
+function toggleMute() {
+  muted = !muted && volume > 0;
+  if (!muted && !volume) { setVolume(0.5); return; }   // kéo về 0 rồi bật lại thì phải nghe được
+  applyVolume(); osd(muted ? 'Đã tắt tiếng' : 'Đã bật tiếng');
+}
 function applyRateToElement() {
   video.playbackRate = rate;
   for (const k of ['preservesPitch', 'webkitPreservesPitch']) if (k in video) video[k] = preservePitch;
@@ -1437,7 +1477,7 @@ function drawAB() {
   drawState();
 }
 function drawState() {
-  const out = [];
+  const out = loading ? ['ĐANG MỞ…'] : [];
   if (rate !== 1) out.push(rate.toFixed(1) + '×');
   if (pointB !== null) out.push('LẶP ' + fmt(pointA) + ' → ' + fmt(pointB)); else if (pointA !== null) out.push('A = ' + fmt(pointA));
   setText('bigState', out.join('  ·  '));
@@ -1490,7 +1530,7 @@ async function filesFromDrop(dt) {
       if (!batch.length) return;
       for (const e of batch) {
         if (e.isDirectory) { if (depth < 8) await walk(e, depth + 1); }
-        else { const f = await new Promise((res, rej) => e.file(res, rej)); f.aikPath = e.fullPath.slice(1); out.push(f); }
+        else await new Promise((res, rej) => e.file(res, rej)).then(f => { f.aikPath = e.fullPath.slice(1); out.push(f); }, () => { blocked = true; });
       }
     }
   }
@@ -1507,7 +1547,8 @@ window.addEventListener('drop', async e => {
   const append = !!e.target.closest('#plpanel');   // thả vào Playlist: nối thêm; thả chỗ khác: mở mới
   const { files, blocked } = await filesFromDrop(e.dataTransfer);
   if (files.length) setPlaylist(files, append);
-  if (blocked || !files.length) osd('Trình duyệt không cho đọc thư mục kéo thả. Hãy dùng nút Mở thư mục', 5000);
+  if (blocked) osd((files.length ? 'Có file không đọc được' : 'Trình duyệt không cho đọc thư mục kéo thả') + '. Hãy dùng nút Mở thư mục', 5000);
+  else if (!files.length) osd('Chỉ nhận file nhạc, video hoặc thư mục', 3000);
 });
 
 /* ================== Bảng và nút ================== */
