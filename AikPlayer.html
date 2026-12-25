@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AikPlayer</title>
+<style>
+  :root {
+    --bg: #1b1b1b; --display: #161616; --bar: #2a2a2a; --panel: #232323;
+    --panel-head: #2d2d2d; --btn: #3d3d3d; --btn-hover: #4a4a4a;
+    --accent: #f0c420; --text: #d8d8d8; --dim: #8a8a8a; --border: #0d0d0d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-user-select: none; user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+  button { border: none; cursor: pointer; background: none; color: var(--text); font: inherit; }
+
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  /* ===== Thanh tiêu đề ===== */
+  #titlebar { height: 40px; background: var(--bar); display: flex; align-items: center;
+    padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); flex: none; }
+  #titlebar .logo { font-size: 13px; font-weight: 600; color: #fff; }
+  #titlebar .tools { margin-left: auto; display: flex; gap: 6px; }
+  .tbtn { background: var(--btn); color: var(--text); font-size: 12.5px; padding: 6px 12px;
+    border-radius: 3px; white-space: nowrap; }
+  .tbtn:hover { background: var(--btn-hover); color: #fff; }
+  .tbtn.primary { background: var(--accent); color: #1b1b1b; font-weight: 600; }
+  .tbtn.primary:hover { background: #ffd633; }
+
+  /* ===== Vùng hiển thị ===== */
+  #display { flex: 1; min-height: 0; background: var(--display); position: relative; display: flex; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+    background: #000; display: none; }
+  #display.video-mode video { display: block; z-index: 2; }
+
+  #audioView { flex: 1; display: flex; padding: 14px 18px 8px; gap: 18px; min-width: 0; }
+  #bigtime { display: flex; flex-direction: column; justify-content: flex-start; min-width: 150px; }
+  #bigtime .cur { font-size: 52px; font-weight: 700; color: #fff; line-height: 1;
+    font-variant-numeric: tabular-nums; letter-spacing: 1px; }
+  #bigtime .dur { font-size: 20px; color: var(--dim); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  #meta { display: flex; gap: 14px; align-items: flex-end; margin-bottom: 4px;
+    font-size: 11px; color: #6f6f6f; }
+  #specwrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #spectrum { flex: 1; width: 100%; min-height: 0; background: #1d1d1d; border-radius: 2px; }
+  #miniBtns { display: flex; justify-content: flex-end; gap: 3px; margin-top: 6px; }
+  .mini { width: 26px; height: 20px; background: #2e2e2e; border: 1px solid #3a3a3a;
+    border-radius: 2px; font-size: 10px; color: #aaa; display: flex; align-items: center;
+    justify-content: center; }
+  .mini:hover { background: var(--btn-hover); color: #fff; }
+  .mini.active { color: var(--accent); border-color: var(--accent); }
+  #trackName { font-size: 13px; color: var(--dim); margin-top: 6px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+
+  #osd { position: absolute; top: 10px; left: 14px; z-index: 10; font-size: 14px;
+    color: var(--accent); background: rgba(0,0,0,.6); padding: 4px 10px; border-radius: 3px;
+    opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 70%;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #osd.show { opacity: 1; }
+  #display.dropping::after { content: "Thả file hoặc thư mục vào đây"; position: absolute; inset: 10px;
+    border: 2px dashed var(--accent); border-radius: 6px; display: flex; align-items: center;
+    justify-content: center; font-size: 17px; color: var(--accent); background: rgba(0,0,0,.6); z-index: 30; }
+
+  /* ===== Thanh tua ===== */
+  #seekrow { height: 26px; background: var(--bg); display: flex; align-items: center;
+    padding: 0 10px; gap: 10px; border-top: 1px solid var(--border); flex: none; }
+  #seekwrap { position: relative; flex: 1; touch-action: none; height: 100%; display: flex; align-items: center; cursor: pointer; }
+  #seekbar { position: relative; width: 100%; height: 4px; background: #3a3a3a; border-radius: 2px; }
+  #played { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 2px; }
+  #abzone { position: absolute; top: -2px; bottom: -2px; background: rgba(240,196,32,.35);
+    border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); display: none; }
+  .abmark { position: absolute; bottom: 7px; transform: translateX(-50%); display: none;
+    flex-direction: column; align-items: center; z-index: 4; pointer-events: none; }
+  .abmark .flag { font-size: 10px; font-weight: 700; color: #000; background: var(--accent);
+    padding: 0 4px; border-radius: 2px 2px 0 0; line-height: 14px; }
+  .abmark .pin { width: 2px; height: 8px; background: var(--accent); }
+  .abmark.show { display: flex; }
+  #seekthumb { position: absolute; top: 50%; width: 11px; height: 11px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--accent); transform: translate(-50%,-50%); left: 0; }
+  #seektip { position: absolute; bottom: 18px; transform: translateX(-50%); background: #000;
+    color: #fff; font-size: 11px; padding: 2px 7px; border-radius: 3px; display: none;
+    white-space: nowrap; z-index: 5; }
+  #volwrap { display: flex; align-items: center; gap: 6px; }
+  #btnMute { font-size: 13px; color: var(--dim); }
+  input[type=range].yellow { -webkit-appearance: none; appearance: none; width: 90px; height: 3px;
+    background: linear-gradient(to right, var(--accent) var(--fill,100%), #3a3a3a var(--fill,100%));
+    border-radius: 2px; outline: none; }
+  input[type=range].yellow::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+    width: 11px; height: 11px; border-radius: 50%; background: #ddd; cursor: pointer; }
+
+  /* ===== Thanh nút dưới ===== */
+  #ctlbar { height: 52px; background: var(--bar); display: flex; align-items: stretch;
+    border-top: 1px solid var(--border); flex: none; }
+  .cbtn { width: 52px; font-size: 17px; color: #ccc; display: flex; align-items: center;
+    justify-content: center; border-right: 1px solid #222; }
+  .cbtn:hover { background: #363636; color: #fff; }
+  #btnPlay { font-size: 19px; }
+  #timeinfo { display: flex; align-items: center; padding: 0 16px; font-size: 13px;
+    color: var(--dim); font-variant-numeric: tabular-nums; }
+  #timeinfo b { color: var(--text); font-weight: 500; }
+  #ctlbar .right { margin-left: auto; display: flex; }
+  #abgroup { display: flex; align-items: center; gap: 6px; padding: 0 10px; border-left: 1px solid #222; }
+  #abgroup .gbtn { width: 30px; padding: 6px 0; }
+  #abgroup .gbtn.active { color: var(--accent); outline: 1px solid var(--accent); }
+  #abgroup #abUndo { width: 46px; }
+  @media (max-width: 820px) { #abgroup { display: none; } }
+  .cbtn.icon { width: 44px; border-right: none; border-left: 1px solid #222; font-size: 15px; }
+  .cbtn.yellow { color: var(--accent); }
+  .cbtn.rate { width: 52px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .cbtn.rate.on { color: var(--accent); font-weight: 600; }
+
+  /* ===== Bảng nổi ===== */
+  .panel { position: absolute; z-index: 50; background: var(--panel); border: 1px solid #000;
+    box-shadow: 0 8px 30px rgba(0,0,0,.6); border-radius: 3px; display: none;
+    flex-direction: column; min-width: 300px; }
+  .panel.open { display: flex; }
+  .phead { height: 34px; background: var(--panel-head); display: flex; align-items: center;
+    padding: 0 10px 0 14px; cursor: move; border-bottom: 1px solid var(--border); flex: none; }
+  .phead .ptitle { font-size: 13px; font-weight: 600; color: #fff; }
+  .phead .tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .phead .deco { width: 70px; height: 3px; background: linear-gradient(to right, var(--accent) 65%, #4a4a4a 65%);
+    border-radius: 2px; position: relative; }
+  .phead .deco::after { content: ""; position: absolute; right: 28%; top: -3px; width: 9px; height: 9px;
+    border-radius: 50%; background: #ddd; }
+  .pbtn { font-size: 12px; color: #aaa; width: 22px; height: 22px; display: flex;
+    align-items: center; justify-content: center; border-radius: 2px; }
+  .pbtn:hover { background: #444; color: #fff; }
+
+  /* Control Panel */
+  #cpanel { width: 380px; left: 60px; top: 90px; }
+  #cp-tabs { display: flex; background: #1f1f1f; border-bottom: 1px solid var(--border); }
+  #cp-tabs .tab { flex: 1; padding: 9px 0; text-align: center; font-size: 13px; color: var(--dim);
+    border-right: 1px solid var(--border); }
+  #cp-tabs .tab:hover { color: #fff; }
+  #cp-tabs .tab.active { background: var(--panel); color: #fff; }
+  .cp-body { padding: 16px 14px; display: none; flex-direction: column; gap: 14px; }
+  .cp-body.active { display: flex; }
+  .cp-row { display: flex; align-items: center; gap: 8px; }
+  .cp-label { width: 56px; font-size: 13px; color: var(--dim); text-align: right; margin-right: 6px; flex: none; }
+  .gbtn { background: var(--btn); color: var(--text); font-size: 13px; padding: 7px 0;
+    border-radius: 2px; text-align: center; }
+  .gbtn:hover { background: var(--btn-hover); color: #fff; }
+  .gbtn.w44 { width: 44px; } .gbtn.w70 { flex: 1; }
+  .gbtn.toggle { flex: 1; font-weight: 600; }
+  .gbtn.toggle.on { background: var(--accent); color: #1b1b1b; }
+  .gbtn.toggle.on:hover { background: #ffd633; color: #1b1b1b; }
+  .ratebox { width: 58px; font-weight: 600; color: var(--accent); }
+  .cp-note { color: var(--dim); font-size: 12.5px; line-height: 1.55; }
+  .cp-note b { color: var(--accent); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px;
+    border-radius: 2px; background: #2e2e2e; border: 1px solid #3a3a3a; color: var(--dim); }
+  .badge.hq { color: #1b1b1b; background: var(--accent); border-color: var(--accent); }
+  .timebox { background: #191919; border: 1px solid #3a3a3a; color: var(--text); font-size: 12.5px;
+    padding: 6px 8px; border-radius: 2px; width: 74px; text-align: center;
+    font-variant-numeric: tabular-nums; }
+  .timebox.set { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  #abStatus { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 2px;
+    color: #555; border: 1px solid #3a3a3a; }
+  #abStatus.on { color: #000; background: var(--accent); border-color: var(--accent);
+    animation: abblink 1.2s ease-in-out infinite; }
+  @keyframes abblink { 50% { opacity: .55; } }
+  .tilde { color: var(--dim); }
+
+  /* Playlist */
+  #plpanel { width: 370px; right: 24px; top: 56px; height: 330px; }
+  #pl-items { flex: 1; overflow-y: auto; }
+  .pl-item { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px;
+    color: #b5b5b5; cursor: pointer; }
+  .pl-item:hover { background: #2e2e2e; }
+  .pl-item.current { color: var(--accent); }
+  .pl-item .dot { width: 14px; height: 14px; border: 1px solid #555; border-radius: 2px;
+    display: flex; align-items: center; justify-content: center; font-size: 8px;
+    color: var(--accent); flex: none; }
+  .pl-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pl-item .dur { color: #8a8a8a; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pl-item.current .dur { color: var(--accent); }
+  .pl-item .dir { color: #777; font-size: 11px; max-width: 38%; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; flex: none; }
+  .pl-item.bad .dur, #trackName.bad { color: #ff7b6b; }
+  #pl-empty { padding: 22px 16px; font-size: 13px; color: var(--dim); line-height: 1.7; text-align: center; }
+  ::-webkit-scrollbar { width: 9px; } ::-webkit-scrollbar-thumb { background: #3d3d3d; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4d4d4d; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="titlebar">
+    <span class="logo">AikPlayer</span>
+    <div class="tools">
+      <button class="tbtn primary" id="tbFolder">📁 Mở thư mục</button>
+      <button class="tbtn" id="tbFile">📂 Mở file</button>
+    </div>
+  </div>
+
+  <div id="display">
+    <video id="video" playsinline></video>
+    <div id="audioView">
+      <div id="bigtime">
+        <div class="cur" id="btCur">00:00</div>
+        <div class="dur" id="btDur">00:00</div>
+        <div style="flex:1"></div>
+        <div id="meta"><span id="mEngine">—</span></div>
+      </div>
+      <div id="specwrap">
+        <canvas id="spectrum"></canvas>
+        <div id="miniBtns">
+          <button class="mini" id="mRepeat" title="Lặp danh sách">🔁</button>
+          <button class="mini" id="mShuffle" title="Ngẫu nhiên">🔀</button>
+        </div>
+        <div id="trackName">Nhấn “Mở thư mục” hoặc kéo thả file vào đây · Space: phát/dừng</div>
+      </div>
+    </div>
+    <div id="osd"></div>
+  </div>
+
+  <div id="seekrow">
+    <div id="seekwrap">
+      <div id="seekbar"><div id="abzone"></div><div id="played"></div><div id="seekthumb"></div>
+        <div class="abmark" id="markA"><span class="flag">A</span><span class="pin"></span></div>
+        <div class="abmark" id="markB"><span class="flag">B</span><span class="pin"></span></div>
+      </div>
+      <div id="seektip"></div>
+    </div>
+    <div id="volwrap">
+      <button id="btnMute" title="Tắt tiếng (M)">🔊</button>
+      <input type="range" class="yellow" id="vol" min="0" max="100" value="100" title="Âm lượng">
+    </div>
+  </div>
+
+  <div id="ctlbar">
+    <button class="cbtn" id="btnPlay" title="Phát/Dừng (Space)">▶</button>
+    <button class="cbtn" id="btnStop" title="Dừng hẳn">■</button>
+    <button class="cbtn" id="btnPrev" title="Bài trước (B)">⏮</button>
+    <button class="cbtn" id="btnNext" title="Bài sau (N)">⏭</button>
+    <button class="cbtn" id="btnOpen" title="Mở file (O)">⏏</button>
+    <span id="timeinfo"><b id="tiCur">00:00:00</b>&nbsp;/&nbsp;<span id="tiDur">00:00:00</span></span>
+    <div id="abgroup">
+      <span id="abStatus">A·B</span>
+      <span class="timebox" id="abA">--:--:--</span>
+      <button class="gbtn" id="abSetA" title="Đặt điểm A ([)">A</button>
+      <span class="tilde">~</span>
+      <span class="timebox" id="abB">--:--:--</span>
+      <button class="gbtn" id="abSetB" title="Đặt điểm B (])">B</button>
+      <button class="gbtn" id="abUndo" title="Hủy lặp A-B (\)">Undo</button>
+    </div>
+    <div class="right">
+      <button class="cbtn rate" id="rateChip" title="Tốc độ phát — bấm để về 1.0×">1.0×</button>
+      <button class="cbtn icon yellow" id="btnList" title="Danh sách phát (L)">📋</button>
+      <button class="cbtn icon" id="btnCtl" title="Control Panel (P)">⚙</button>
+      <button class="cbtn icon" id="btnMenu" title="Toàn màn hình (F)">☰</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Control Panel ===== -->
+<div class="panel" id="cpanel">
+  <div class="phead" data-drag="cpanel">
+    <span class="ptitle">Control Panel</span>
+    <div class="tools">
+      <div class="deco"></div>
+      <button class="pbtn" data-close="cpanel">✕</button>
+    </div>
+  </div>
+  <div id="cp-tabs">
+    <button class="tab" data-tab="audio">Audio</button>
+    <button class="tab" data-tab="video">Video</button>
+    <button class="tab" data-tab="subtitle">Subtitle</button>
+    <button class="tab active" data-tab="playback">Playback</button>
+  </div>
+  <div class="cp-body" data-body="audio">
+    <div class="cp-row"><span class="cp-label">Volume</span>
+      <input type="range" class="yellow" id="cpVol" min="0" max="100" value="100" title="Âm lượng">
+      <button class="gbtn w44" id="cpMute">Mute</button>
+    </div>
+    <div class="cp-row"><span class="cp-label">Bộ xử lý</span>
+      <span class="badge" id="engineBadge">chưa mở file</span>
+    </div>
+    <div class="cp-note">Bộ xử lý <b>Chất lượng cao</b> dùng thuật toán WSOLA tự cài, giữ nguyên
+      cao độ mà không làm rè tiếng khi phát chậm. File video dùng bộ giải mã hệ thống.
+      File <b>WMA</b> (kể cả file bị đổi đuôi thành .mp3) được app tự giải mã.</div>
+  </div>
+  <div class="cp-body" data-body="video">
+    <div class="cp-note">Video dùng bộ giải mã sẵn có của macOS — chưa có tùy chỉnh.</div>
+  </div>
+  <div class="cp-body" data-body="subtitle">
+    <div class="cp-note">Phụ đề sẽ được hỗ trợ ở phiên bản sau.</div>
+  </div>
+  <div class="cp-body active" data-body="playback">
+    <div class="cp-row"><span class="cp-label">Seek</span>
+      <button class="gbtn w70" id="skB30" title="Lùi 30s">⏪</button>
+      <button class="gbtn w70" id="skB5" title="Lùi 5s">◀</button>
+      <button class="gbtn w70" id="skF5" title="Tới 5s">▶</button>
+      <button class="gbtn w70" id="skF30" title="Tới 30s">⏩</button>
+    </div>
+    <div class="cp-row"><span class="cp-label">Speed</span>
+      <button class="gbtn w70" id="spSlow" title="Chậm lại 0.1× (X)">− 0.1</button>
+      <span class="timebox ratebox" id="spNow">1.0×</span>
+      <button class="gbtn w70" id="spFast" title="Nhanh lên 0.1× (C)">+ 0.1</button>
+      <button class="gbtn w70" id="spDef" title="Về 1.0× (Z)">Default</button>
+    </div>
+    <div class="cp-row"><span class="cp-label">Cao độ</span>
+      <button class="gbtn toggle on" id="spPitch">Giữ cao độ: BẬT</button>
+    </div>
+    <div class="cp-note" id="pitchNote">Giữ nguyên giọng đọc khi phát chậm. Với file nhạc, bộ xử lý
+      Chất lượng cao đảm nhiệm việc này nên tiếng vẫn sạch.</div>
+  </div>
+</div>
+
+<!-- ===== Playlist ===== -->
+<div class="panel open" id="plpanel">
+  <div class="phead" data-drag="plpanel">
+    <span class="ptitle">Playlist</span>
+    <div class="tools">
+      <button class="tbtn" id="plAdd" title="Nối thêm file vào danh sách, bài đang phát không bị ngắt">➕ Thêm</button>
+      <button class="pbtn" data-close="plpanel">✕</button>
+    </div>
+  </div>
+  <div id="pl-items"><div id="pl-empty">Danh sách trống.<br>Nhấn <b>📁 Mở thư mục</b> ở góc trên,<br>hoặc kéo thả file nhạc vào cửa sổ.</div></div>
+</div>
+
+<input type="file" id="fileInput" accept="audio/*,video/*,.wma,.asf,.m4b,.aif,.aiff,.caf,.flac,.opus,.mkv" multiple hidden title="Chọn file">
+<input type="file" id="dirInput" webkitdirectory directory multiple hidden title="Chọn thư mục">
+
