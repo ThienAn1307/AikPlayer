@@ -160,6 +160,12 @@ globalThis.runPageTests = async only => {
       delete engine.ctx.decodeAudioData; engine.timeout = 45000; playIndex(1);
       return busy && said && await until(() => player.mode === 'engine' && player.currentTime > 0.1, 3000) || [busy, said, state()];
     },
+    'File treo ngay lúc đọc: báo lỗi, nhạc lẫn video': async () => {
+      const stuck = name => { const f = wav(name, 1), hang = () => new Promise(() => {}); f.arrayBuffer = hang; f.slice = () => ({ arrayBuffer: hang }); return f; }, out = [];
+      await engine.ensure(); engine.timeout = 600;
+      try { for (const name of ['a.mp3', 'b.mp4']) { setPlaylist([stuck(name)]); out.push(await until(() => !loading && /quá lâu/.test($('trackName').textContent), 2500)); } } finally { engine.timeout = 45000; }
+      await open([wav('ok.wav', 3)]); return out.every(Boolean) && await loud() || [out, state()];
+    },
     'WMA bị cắt cụt hoặc thiếu thời lượng: phát hết và cảnh báo': async () => {
       const b = new Uint8Array(await fixture('wma-doi-duoi.mp3').arrayBuffer()), at = b.findIndex((x, i) => x === 0xa1 && b[i + 1] === 0xdc && b[i + 2] === 0xab);
       await open([new File([b.slice(0, b.length >> 1)], 'cut.wma')]); const cut = /thiếu/.test($('osd').textContent);

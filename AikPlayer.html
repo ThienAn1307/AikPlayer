@@ -881,8 +881,8 @@ function withTimeout(p, ms) {
   return Promise.race([p, new Promise((_, no) => { t = setTimeout(no, ms, new Error('mở quá lâu, hãy thử lại hoặc chép file về máy')); })]).finally(() => clearTimeout(t));
 }
 async function read(blob) {
-  try { return await blob.arrayBuffer(); }
-  catch { throw new Error('không đọc được file (đã bị chuyển chỗ, bị xóa, hoặc chưa tải về từ iCloud)'); }
+  try { return await withTimeout(blob.arrayBuffer(), engine.timeout); }
+  catch (e) { throw !(e instanceof DOMException) ? e : new Error('không đọc được file (đã bị chuyển chỗ, bị xóa, hoặc chưa tải về từ iCloud)'); }
 }
 const engine = {
   ctx: null, analyser: null, gain: null, node: null, sp: null, wsola: null, elSrc: null,
@@ -1100,7 +1100,7 @@ async function runProbe() {
   probing = false;
 }
 async function probe(file) {
-  const asf = parseAsf(await file.slice(0, 1 << 19).arrayBuffer(), true);
+  const asf = parseAsf(await read(file.slice(0, 1 << 19)), true);
   if (asf) return asf.duration;
   const a = document.createElement('audio'), url = URL.createObjectURL(file);
   const d = await new Promise(res => {
@@ -1241,8 +1241,9 @@ async function playIndex(i, { play = true, at = 0, auto = false } = {}) {
   let useEngine = false;
   try {
     if (!file.size) throw new Error('file rỗng (0 byte), hãy tải hoặc chép lại file');
-    if (VIDEO_RE.test(item.name)) await read(file.slice(0, 1));
-    else {
+    await read(file.slice(0, 1));                  // file treo hoặc đã mất thì biết ngay ở đây
+    if (!alive()) return;
+    if (!VIDEO_RE.test(item.name)) {
       if (item.dur === undefined) { item.dur = await probe(file).catch(() => 0); showDur(item); }
       useEngine = await engine.load(file, alive, item.dur);
     }
