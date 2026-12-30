@@ -4,7 +4,7 @@ import CryptoKit
 import WebKit
 
 private let base = FileManager.default.temporaryDirectory.appendingPathComponent("aik-cap-nhat-\(getpid())")
-private let html = try! String(contentsOf: root.appendingPathComponent("AikPlayer.html"), encoding: .utf8)
+private let html = try! String(contentsOf: root.appendingPathComponent("QnAudio.html"), encoding: .utf8)
 
 // Mỗi tên là một "GitHub" và một thư mục tải về riêng
 @MainActor func fakeUpdater(_ name: String, app: String = "2.0.9") -> Updater {
@@ -15,7 +15,7 @@ private func publish(_ name: String, _ version: String, shell: String = "2.0.0",
     try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let page = Data((page ?? html.replacingOccurrences(of: "</body>", with: "<script>window.MARK = '\(version)'</script></body>")).utf8)
     let hash = SHA256.hash(data: page).map { String(format: "%02x", $0) }.joined()
-    try! page.write(to: dir.appendingPathComponent("AikPlayer.html"))
+    try! page.write(to: dir.appendingPathComponent("QnAudio.html"))
     try! Data((json ?? #"{"version":"\#(version)","shell":"\#(shell)","sha256":"\#(sha256 ?? hash)"}"#).utf8).write(to: dir.appendingPathComponent("latest.json"))
 }
 // Mở app lại từ đầu với bộ cập nhật này

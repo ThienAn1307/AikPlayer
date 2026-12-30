@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const html = path.resolve(process.env.HTML || path.join(root, 'AikPlayer.html')), only = process.argv[2] || '';
+const html = path.resolve(process.env.HTML || path.join(root, 'QnAudio.html')), only = process.argv[2] || '';
 const chrome = [process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => p && existsSync(p));
 const fx = path.join(root, 'tests/fixtures'), sleep = ms => new Promise(r => setTimeout(r, ms));

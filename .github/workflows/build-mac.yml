@@ -2,7 +2,7 @@ name: Build macOS
 
 on:
   push:
-    paths: ['AikPlayer.html', 'macos/**', 'build/**', 'tests/**', '.github/workflows/build-mac.yml']
+    paths: ['QnAudio.html', 'macos/**', 'build/**', 'tests/**', '.github/workflows/build-mac.yml']
   workflow_dispatch:
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
       - run: macos/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: AikPlayer-mac
+          name: QnAudio-mac
           path: dist/*.dmg
           if-no-files-found: error
           compression-level: 0
@@ -68,25 +68,25 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: AikPlayer-mac
+          name: QnAudio-mac
       - name: Cài app từ dmg
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/aik *.dmg
-          cp -R /tmp/aik/AikPlayer.app /Applications/
+          cp -R /tmp/aik/QnAudio.app /Applications/
           hdiutil detach /tmp/aik
-          codesign --verify --deep --strict --verbose=2 /Applications/AikPlayer.app
-          lipo /Applications/AikPlayer.app/Contents/MacOS/AikPlayer -verify_arch arm64 x86_64
-          du -sh /Applications/AikPlayer.app
+          codesign --verify --deep --strict --verbose=2 /Applications/QnAudio.app
+          lipo /Applications/QnAudio.app/Contents/MacOS/QnAudio -verify_arch arm64 x86_64
+          du -sh /Applications/QnAudio.app
       - name: Mở bài WMA bằng app
         run: |
-          open -a /Applications/AikPlayer.app tests/fixtures/wma-doi-duoi.mp3
+          open -a /Applications/QnAudio.app tests/fixtures/wma-doi-duoi.mp3
           sleep 6
           screencapture -x anh-app.png
           # Tên cửa sổ là tên bài; mở lỗi thì bắt đầu bằng "Lỗi:"
-          osascript -e 'tell application "System Events" to get name of window 1 of process "AikPlayer"' | tee ten.txt
+          osascript -e 'tell application "System Events" to get name of window 1 of process "QnAudio"' | tee ten.txt
           grep -q '^wma-doi-duoi.mp3' ten.txt
           sleep 4
-          pgrep -x AikPlayer
+          pgrep -x QnAudio
       - uses: actions/upload-artifact@v7
         if: always()
         with:

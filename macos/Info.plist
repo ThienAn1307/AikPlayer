@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>au.wealthx.aikplayer</string>
-  <key>CFBundleName</key><string>AikPlayer</string>
-  <key>CFBundleExecutable</key><string>AikPlayer</string>
-  <key>CFBundleIconFile</key><string>AikPlayer</string>
+  <key>CFBundleIdentifier</key><string>io.github.thienan1307.qnaudio</string>
+  <key>CFBundleName</key><string>QnAudio</string>
+  <key>CFBundleExecutable</key><string>QnAudio</string>
+  <key>CFBundleIconFile</key><string>QnAudio</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleShortVersionString</key><string>2.0.2</string>

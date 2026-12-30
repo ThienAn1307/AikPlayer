@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AikPlayer</title>
+<title>QnAudio</title>
 <style>
   :root {
     --bg: #1b1b1b; --stage: #161616; --bar: #262626; --panel: #212121; --btn: #3a3a3a; --hover: #4a4a4a;
@@ -165,7 +165,7 @@
 </svg>
 <div id="app">
   <div id="titlebar">
-    <span class="logo">AikPlayer</span>
+    <span class="logo">QnAudio</span>
     <button class="tbtn" id="btnMode" title="Khi hết bài thì làm gì (bấm để đổi)"><svg><use href="#i-stopend"/></svg><span id="modeText">Hết bài thì dừng</span></button>
     <button class="tbtn" id="btnShuffle" title="Chọn bài ngẫu nhiên" aria-label="Chọn bài ngẫu nhiên" aria-pressed="false"><svg><use href="#i-shuffle"/></svg></button>
     <button class="tbtn primary" id="tbFolder" title="Mở cả thư mục (D)"><svg><use href="#i-folder"/></svg>Mở thư mục</button>
@@ -1254,7 +1254,7 @@ function unload() {
   player.pause(); player.mode = 'none'; engine.detach(); clearAB(true);
   $('stage').classList.remove('video-mode');
   setText('trackName', 'Chọn một bài trong danh sách'); $('trackName').classList.remove('bad');
-  document.title = 'AikPlayer';
+  document.title = 'QnAudio';
 }
 
 function setPlaylist(files, append) {
@@ -1314,7 +1314,7 @@ async function playIndex(i, { play = true, at = 0, auto = false } = {}) {
   current = i; loading = true; wantPlay = play; item.err = null;
   if (!auto) failRun = 0;
   $('trackName').textContent = item.name; $('trackName').classList.remove('bad');
-  document.title = item.name + ' — AikPlayer';
+  document.title = item.name + ' — QnAudio';
   $('stage').classList.remove('video-mode');
   markCurrent(); showDur(item); drawState(); updateBadge();
 

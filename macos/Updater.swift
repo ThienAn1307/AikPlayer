@@ -1,12 +1,12 @@
-// Cập nhật trong app: chỉ thay trang AikPlayer.html, để ngoài file .app nên macOS không hỏi "Open Anyway" lại.
-// Mỗi bản tải về là một file <phiên bản>.html trong Application Support/AikPlayer.
+// Cập nhật trong app: chỉ thay trang QnAudio.html, để ngoài file .app nên macOS không hỏi "Open Anyway" lại.
+// Mỗi bản tải về là một file <phiên bản>.html trong Application Support/QnAudio.
 import AppKit
 import CryptoKit
 
 @MainActor
 final class Updater {
     struct Latest: Decodable { let version, shell, sha256: String }     // shell: vỏ app thấp nhất chạy được trang này
-    static let site = URL(string: "https://github.com/ThienAn1307/AikPlayer/releases/latest")!
+    static let site = URL(string: "https://github.com/ThienAn1307/QnAudio/releases/latest")!
 
     let feed: URL, folder: URL, shell: String
     private(set) var running: String                                    // phiên bản của trang đang dùng
@@ -15,7 +15,7 @@ final class Updater {
     private var busy = false
 
     init(feed: URL = Updater.site.appendingPathComponent("download/latest.json"),
-         folder: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AikPlayer"),
+         folder: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("QnAudio"),
          shell: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0") {
         self.feed = feed; self.folder = folder; self.shell = shell; running = shell
     }
@@ -32,8 +32,8 @@ final class Updater {
             .filter { Updater.newer($0, than: shell) }.max { Updater.newer($1, than: $0) }
         running = best ?? shell
         if let best = best { return file(best) }
-        guard let page = Bundle.main.url(forResource: "AikPlayer", withExtension: "html") else {
-            fatalError("Thiếu AikPlayer.html trong app")
+        guard let page = Bundle.main.url(forResource: "QnAudio", withExtension: "html") else {
+            fatalError("Thiếu QnAudio.html trong app")
         }
         return page
     }
@@ -49,7 +49,7 @@ final class Updater {
 
     private func fetch(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.setValue("AikPlayer", forHTTPHeaderField: "User-Agent")
+        request.setValue("QnAudio", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
         guard data.count < 5 << 20 else { throw URLError(.dataLengthExceedsMaximum) }
@@ -90,7 +90,7 @@ final class Updater {
             version = latest.version
             if Updater.newer(latest.shell, than: shell) { needsNewApp = true; report("shell", version); return }
             report("loading", version)
-            let page = try await fetch(feed.deletingLastPathComponent().appendingPathComponent("AikPlayer.html"))
+            let page = try await fetch(feed.deletingLastPathComponent().appendingPathComponent("QnAudio.html"))
             let hash = SHA256.hash(data: page).map { String(format: "%02x", $0) }.joined()
             guard hash == latest.sha256.lowercased() else { throw URLError(.cannotDecodeContentData) }
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

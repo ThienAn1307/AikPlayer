@@ -1,4 +1,4 @@
-// Vỏ macOS cho AikPlayer.html: một cửa sổ WKWebView, menu, và mở file từ Finder.
+// Vỏ macOS cho QnAudio.html: một cửa sổ WKWebView, menu, và mở file từ Finder.
 // Toàn bộ phần phát nhạc nằm trong trang HTML.
 import AppKit
 import WebKit
@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "AikPlayer"
+        window.title = "QnAudio"
         window.backgroundColor = NSColor(white: 0.1, alpha: 1)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentMinSize = NSSize(width: 480, height: 340)
@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
         load()
         let alert = NSAlert()
-        alert.messageText = "AikPlayer vừa phải tải lại"
+        alert.messageText = "QnAudio vừa phải tải lại"
         alert.informativeText = "Có thể máy hết bộ nhớ khi mở một file quá lớn. Hãy mở lại danh sách bài."
         alert.beginSheetModal(for: window)
     }
@@ -163,12 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             item.keyEquivalentModifierMask = mask
             return item
         }
-        _ = menu("AikPlayer", [
-            item("Giới thiệu AikPlayer", #selector(about)),
+        _ = menu("QnAudio", [
+            item("Giới thiệu QnAudio", #selector(about)),
             item("Kiểm tra cập nhật…", #selector(checkUpdate)), .separator(),
-            item("Ẩn AikPlayer", #selector(NSApplication.hide(_:)), "h"),
+            item("Ẩn QnAudio", #selector(NSApplication.hide(_:)), "h"),
             item("Ẩn các app khác", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
-            .separator(), item("Thoát AikPlayer", #selector(NSApplication.terminate(_:)), "q")
+            .separator(), item("Thoát QnAudio", #selector(NSApplication.terminate(_:)), "q")
         ])
         _ = menu("Tệp", [
             item("Mở thư mục…", #selector(openFolder), "o", [.command, .shift]), item("Mở file…", #selector(openFiles), "o"),

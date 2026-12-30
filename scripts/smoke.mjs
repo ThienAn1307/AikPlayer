@@ -29,7 +29,7 @@ async function main() {
   let page;
   while (!page && !done) {
     await sleep(300);
-    try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(t => t.type === 'page' && t.url.includes('AikPlayer.html')); }
+    try { page = (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find(t => t.type === 'page' && t.url.includes('QnAudio.html')); }
     catch { /* app chưa mở xong */ }
   }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
