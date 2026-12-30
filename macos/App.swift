@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var waiting: [URL] = []        // mở từ Finder trước khi trang tải xong
     private var handOver: [URL]?           // trao cho ô chọn file của trang mà không hiện hộp thoại
     private var titleWatch: NSKeyValueObservation?
+    lazy var updater = Updater()
+    var checked = false                    // mỗi lần mở app chỉ tự hỏi bản mới một lần
+    private var watchdog: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let config = WKWebViewConfiguration()
@@ -40,13 +43,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func load() {
-        guard let page = Bundle.main.url(forResource: "AikPlayer", withExtension: "html") else {
-            fatalError("Thiếu AikPlayer.html trong app")
-        }
+    func load() {
+        let page = updater.page()
         ready = false
+        expectReady(within: 10)
         webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
+
+    // Trang tải về mà không báo "ready" thì là bản hỏng: quay lại bản trước, người dùng không phải làm gì
+    private func expectReady(within seconds: TimeInterval) {
+        watchdog?.invalidate()
+        guard updater.usesDownload else { return }
+        watchdog = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.updater.reject()
+                self?.load()
+            }
+        }
+    }
+
+    private func pageReady() {
+        watchdog?.invalidate()
+        ready = true
+        updater.report = { [weak self] state, version in self?.show(state, version) }
+        show("idle", nil)
+        openWaiting()
+        if !checked { checked = true; Task { await updater.check(byHand: false) } }
+    }
+
+    private func show(_ state: String, _ version: String?) {
+        let info = ["state": state, "current": updater.running, "version": version ?? ""]
+        webView.callAsyncJavaScript("updateInfo(info)", arguments: ["info": info], in: nil, in: .page, completionHandler: nil)
+    }
+
+    @objc func checkUpdate() { Task { await updater.check(byHand: true) } }
+    @objc func about() { NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: updater.running, .version: ""]) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -89,8 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     // MARK: Trang web
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        ready = true
-        openWaiting()
+        if !ready { expectReady(within: 2) }       // script đã chạy hết mà chưa báo thì khỏi chờ đủ 10 giây
     }
 
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
@@ -107,6 +137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.body as? String {
+        case "ready": pageReady()
+        case "checkUpdate": checkUpdate()
+        case "update": Task { await updater.update() }
+        case "useNow": load()
         case "fullscreen": window.toggleFullScreen(nil)
         case "exitFullscreen": if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         default: break
@@ -130,7 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             return item
         }
         _ = menu("AikPlayer", [
-            item("Giới thiệu AikPlayer", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+            item("Giới thiệu AikPlayer", #selector(about)),
+            item("Kiểm tra cập nhật…", #selector(checkUpdate)), .separator(),
             item("Ẩn AikPlayer", #selector(NSApplication.hide(_:)), "h"),
             item("Ẩn các app khác", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             .separator(), item("Thoát AikPlayer", #selector(NSApplication.terminate(_:)), "q")

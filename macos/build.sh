@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$tmp/AikPlayer.iconset" dist
 
 for arch in arm64 x86_64; do
-  swiftc -O -swift-version 5 -target "$arch-apple-macos12.0" macos/App.swift macos/main.swift -o "$tmp/$arch"
+  swiftc -O -swift-version 5 -target "$arch-apple-macos12.0" macos/App.swift macos/Updater.swift macos/main.swift -o "$tmp/$arch"
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/AikPlayer"
 strip -x "$app/Contents/MacOS/AikPlayer"
