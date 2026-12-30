@@ -6,6 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node tests/run-chrome.mjs",
     "dist:mac": "electron-builder --mac --universal --publish never",
     "dist:win": "electron-builder --win"
   },
