@@ -113,10 +113,13 @@ jobs:
           plist() { python3 -c "import plistlib; print(plistlib.load(open('macos/Info.plist', 'rb'))['$1'])"; }
           version=$(plist CFBundleShortVersionString); shell=$(plist QnMinShell)
           sha=$(sha256sum QnAudio.html | cut -d' ' -f1)
-          if gh release view "v$version" >/dev/null 2>&1; then
-            gh release download "v$version" -p latest.json -O - | grep -q "$sha" ||
-              echo "::warning::QnAudio.html đã đổi nhưng v$version phát hành rồi: tăng phiên bản trong macos/Info.plist thì người dùng mới nhận được"
-            exit 0
+          state=$(gh release view "v$version" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$state" = true ]; then gh release delete "v$version" --yes; fi     # lần trước bị ngắt giữa chừng, đăng lại từ đầu
+          if [ "$state" = false ]; then
+            git fetch -q --depth 1 origin tag "v$version"
+            git diff --quiet "v$version" HEAD -- QnAudio.html macos build && exit 0
+            echo "::error::App đã đổi nhưng v$version phát hành rồi, người dùng sẽ không nhận được. Hãy tăng phiên bản trong macos/Info.plist"
+            exit 1
           fi
           cp QnAudio.html out/
           printf '{"version":"%s","shell":"%s","sha256":"%s"}\n' "$version" "$shell" "$sha" | tee out/latest.json

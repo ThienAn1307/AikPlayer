@@ -46,33 +46,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func load() {
         let page = updater.page()
         ready = false
-        expectReady(within: 10)
+        expectReady(within: 30)        // máy cũ vừa bật có thể mất hơn 10 giây
         webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
 
     // Trang tải về mà không báo "ready" thì là bản hỏng: quay lại bản trước, người dùng không phải làm gì
     private func expectReady(within seconds: TimeInterval) {
         watchdog?.invalidate()
-        guard updater.usesDownload else { return }
         watchdog = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                self?.updater.reject()
-                self?.load()
+                guard let self = self, !self.ready else { return }
+                if self.updater.usesDownload { self.updater.reject(); self.load() } else { self.pageFailed() }
             }
         }
+    }
+
+    // Cả trang trong app cũng không chạy: nói rõ và chỉ chỗ lấy bản khác, đừng để nút bấm không phản hồi
+    private func pageFailed() {
+        let alert = NSAlert()
+        alert.messageText = "QnAudio không khởi động được trên máy này"
+        alert.informativeText = "Hãy thử tải bản khác, hoặc cập nhật macOS."
+        alert.addButton(withTitle: "Mở trang tải")
+        alert.addButton(withTitle: "Đóng")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(Updater.site) } }
     }
 
     private func pageReady() {
         watchdog?.invalidate()
         ready = true
-        updater.report = { [weak self] state, version in self?.show(state, version) }
-        show("idle", nil)
+        updater.accept()
+        updater.report = { [weak self] in self?.show($0, $1, $2) }
+        show("idle")
         openWaiting()
         if !checked { checked = true; Task { await updater.check(byHand: false) } }
     }
 
-    private func show(_ state: String, _ version: String?) {
-        let info = ["state": state, "current": updater.running, "version": version ?? ""]
+    private func show(_ state: String, _ version: String? = nil, _ reason: String? = nil) {
+        let info = ["state": state, "current": updater.running, "version": version ?? "", "reason": reason ?? ""]
         webView.callAsyncJavaScript("updateInfo(info)", arguments: ["info": info], in: nil, in: .page, completionHandler: nil)
     }
 
@@ -120,15 +130,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     // MARK: Trang web
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        if !ready { expectReady(within: 2) }       // script đã chạy hết mà chưa báo thì khỏi chờ đủ 10 giây
+        if !ready { expectReady(within: 2) }       // script đã chạy hết mà chưa báo thì khỏi chờ đủ 30 giây
     }
 
-    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
-    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
+    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
+    private func loadFailed(_ error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { NSApp.presentError(error) }     // bị lần nạp sau thay thế thì không phải lỗi
+    }
 
     // Trang chết (hết bộ nhớ) thì nạp lại, không để cửa sổ trắng
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        let broken = !ready && updater.usesDownload        // chết ngay lúc khởi động: do bản tải về, không phải do file lớn
+        if broken { updater.reject() }
         load()
+        if broken { return }
         let alert = NSAlert()
         alert.messageText = "QnAudio vừa phải tải lại"
         alert.informativeText = "Có thể máy hết bộ nhớ khi mở một file quá lớn. Hãy mở lại danh sách bài."

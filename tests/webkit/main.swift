@@ -132,7 +132,7 @@ func jsString(_ text: String) -> String {
 }
 
 let delegate = AppDelegate()
-delegate.updater = fakeUpdater("im")          // các test khác không được chạm vào mạng hay bản cập nhật thật trên máy
+MainActor.assumeIsolated { delegate.updater = fakeUpdater("im") }          // các test khác không được chạm vào mạng hay bản cập nhật thật trên máy
 NSApplication.shared.delegate = delegate
 NSApp.setActivationPolicy(.regular)
 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Task { await runAll() } }

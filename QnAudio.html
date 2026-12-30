@@ -1588,9 +1588,9 @@ seekwrap.addEventListener('pointermove', e => {
 seekwrap.addEventListener('pointerleave', () => { $('seektip').style.display = 'none'; });
 
 /* ================== Mở file / kéo thả ================== */
-let addMode = false;
+let addMode = false, touched = false;       // touched: người dùng đã bắt đầu mở bài, có thể hộp chọn file còn đang mở
 function pick(folder, add) {
-  addMode = add; $(folder ? 'dirInput' : 'fileInput').click();
+  touched = true; addMode = add; $(folder ? 'dirInput' : 'fileInput').click();
 }
 const openFiles = () => pick(false, false), openFolder = () => pick(true, false);
 for (const id of ['fileInput', 'dirInput'])
@@ -1624,7 +1624,7 @@ window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; doc
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
 window.addEventListener('drop', async e => {
-  e.preventDefault();
+  e.preventDefault(); touched = true;
   dragDepth = 0; document.body.classList.remove('dropping');
   const append = !!e.target.closest('#plpanel');   // thả vào Playlist: nối thêm; thả chỗ khác: mở mới
   const { files, blocked } = await filesFromDrop(e.dataTransfer);
@@ -1637,18 +1637,21 @@ window.addEventListener('drop', async e => {
 // Vỏ app (macos/Updater.swift) hỏi bản mới, tải và kiểm tra; trang chỉ hiện kết quả và gửi lại nút người dùng bấm
 function tell(message) { if (host) host.postMessage(message); }
 let updateAction = '';
-function updateInfo({ state, current, version }) {
+function updateInfo({ state, current, version, reason }) {
   if (current) { setText('verText', current); $('verRow').hidden = false; }
   if (state === 'none') osd('Đang dùng bản mới nhất', 3000);
-  if (state === 'offline') osd('Không kiểm tra được bản mới. Hãy xem lại kết nối mạng.', 4000);
-  if (state === 'done' && !playlist.length) { tell('useNow'); return; }   // chưa mở bài nào thì nạp lại không mất gì
+  if (state === 'checking') { osd('Đang kiểm tra bản mới…', 20000); return; }
+  if (state === 'failed') osd('Không kiểm tra được bản mới. ' + reason, 5000);
+  if (state === 'done' && !touched && !playlist.length) { tell('useNow'); return; }   // chưa mở gì thì nạp lại không mất gì
   const [text, label, action] = {
     available: [`Có bản mới ${version}`, 'Cập nhật', 'update'],
     shell: [`Có bản mới ${version}. Bản này cần cài lại app.`, 'Tải bản mới', 'update'],
     loading: [`Đang tải bản ${version}…`],
     done: [`Đã tải xong bản ${version}, sẽ dùng từ lần mở app sau. Dùng ngay thì phải mở lại danh sách bài.`, 'Dùng ngay', 'useNow'],
-    error: [`Chưa tải được bản ${version}. Hãy xem lại kết nối mạng.`, 'Thử lại', 'update']
+    error: [`Chưa cập nhật được bản ${version}. ${reason}`, 'Thử lại', 'update'],
+    broken: [`Bản ${version} không chạy được trên máy này nên app vẫn dùng bản đang có.`, 'Thử lại', 'update']
   }[state] || [];
+  if (text) $('osd').classList.remove('show');            // thôi "Đang kiểm tra…"
   $('update').hidden = !text;
   setText('updateText', text || ''); if (label) setText('updateGo', label);
   $('updateGo').hidden = $('updateLater').hidden = !label;

@@ -266,14 +266,20 @@ globalThis.runPageTests = async only => {
       const going = !player.paused && player.currentTime > t + 0.2; $('updateGo').click();
       return busy && none && going && sent.join() === 'useNow' || [busy, none, going, sent, state()];
     }),
+    'Tải xong đúng lúc đang chọn file: không tự nạp lại': () => withShell(sent => {
+      playlist = []; $('fileInput').click = () => {};      // hộp chọn file còn mở, chưa có bài nào
+      try { pick(false, false); updateInfo({ state: 'done', version: '2.1.1' }); } finally { delete $('fileInput').click; }
+      return !sent.includes('useNow') && !$('update').hidden && $('updateGo').textContent === 'Dùng ngay' || JSON.stringify([sent, $('updateText').textContent]);
+    }),
     'Tải xong khi chưa mở bài: dùng bản mới luôn': () => withShell(async sent => {
+      touched = false;
       const old = playlist; unload(); playlist = [];
       try { updateInfo({ state: 'done', version: '2.1.1' }); return sent.join() === 'useNow' || sent; } finally { playlist = old; }
     }),
-    'Tải lỗi thì cho thử lại': () => withShell(sent => { updateInfo({ state: 'error', version: '2.1.1' }); $('updateGo').click(); return /Thử lại/.test($('updateGo').textContent) && sent.join() === 'update' || [$('updateGo').textContent, sent]; }),
+    'Tải lỗi thì cho thử lại': () => withShell(sent => { updateInfo({ state: 'error', version: '2.1.1', reason: 'Ổ đĩa đầy.' }); $('updateGo').click(); return /Ổ đĩa đầy/.test($('updateText').textContent) && /Thử lại/.test($('updateGo').textContent) && sent.join() === 'update' || [$('updateGo').textContent, sent]; }),
     'Kiểm tra cập nhật bằng tay: có trả lời': () => withShell(sent => {
-      $('verCheck').click(); updateInfo({ state: 'none', current: '2.1.0' }); const newest = /mới nhất/.test($('osd').textContent) && $('update').hidden;
-      updateInfo({ state: 'offline' }); return newest && /mạng/.test($('osd').textContent) && sent.join() === 'checkUpdate' || [newest, $('osd').textContent, sent];
+      $('verCheck').click(); updateInfo({ state: 'checking' }); const busy = /Đang kiểm tra/.test($('osd').textContent); updateInfo({ state: 'none', current: '2.1.0' }); const newest = /mới nhất/.test($('osd').textContent) && $('update').hidden;
+      updateInfo({ state: 'failed', reason: 'Hãy xem lại kết nối mạng.' }); return busy && newest && /mạng/.test($('osd').textContent) && sent.join() === 'checkUpdate' || [newest, $('osd').textContent, sent];
     }),
     'File đa phương tiện chưa hỗ trợ được nêu rõ, không lặng lẽ bỏ qua': async () => { await open([wav('1.wav', 2), new File(['x'], 'b.amr'), new File(['x'], 'c.wmv')], false); await playIndex(2); return playlist.length === 3 && /chưa hỗ trợ/.test(playlist[2].err) || [playlist.length, state()]; },
   });
