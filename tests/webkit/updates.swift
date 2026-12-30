@@ -81,3 +81,18 @@ private func offered(_ version: String) -> String { "!$('update').hidden && $('u
         report("App \(app), bản mới nhất \(version), cần vỏ \(shell): \(want.isEmpty ? "không mời" : want)", ok, await js(banner) ?? "")
     }
 }
+
+// Chạy sau khi phát hành: vỏ cũ nhất còn được hỗ trợ cập nhật thật từ GitHub
+@MainActor func testRealUpdate() async {
+    defer { try? FileManager.default.removeItem(at: base) }
+    let info = Bundle.main.infoDictionary!, version = info["CFBundleShortVersionString"] as! String, oldest = info["QnMinShell"] as! String
+    guard Updater.newer(version, than: oldest) else { report("Bản \(version) cần cài lại app, không cập nhật trong app được", true); return }
+    var found = false
+    for _ in 0..<6 where !found {                       // GitHub có thể mất vài giây mới trỏ "latest" sang bản mới
+        _ = await launch(Updater(folder: base.appendingPathComponent("that"), shell: oldest))
+        found = await until(offered(version))
+    }
+    report("GitHub báo có bản \(version)", found, await js(banner) ?? "")
+    _ = await js("window.OLD = true; $('updateGo').click()")
+    report("Tải từ GitHub rồi chạy bản \(version)", await until("!window.OLD && typeof playIndex === 'function' && $('verText').textContent === '\(version)'"), await js(banner) ?? "")
+}

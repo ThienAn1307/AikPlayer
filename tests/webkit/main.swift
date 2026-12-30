@@ -65,6 +65,12 @@ final class FakeDrag: NSObject, NSDraggingInfo {
     let state = "return JSON.stringify({ n: playlist.length, dirs: playlist.map(x => x.dir + '|' + x.dir.length), cur: current, mode: player.mode, t: player.currentTime, ctx: engine.ctx && engine.ctx.state, name: $('trackName').textContent, osd: $('osd').textContent })"
     report("Trang tải xong", await until("document.readyState === 'complete' && typeof playIndex === 'function'"))
 
+    if env["REAL_UPDATE"] != nil {
+        await testRealUpdate()
+        print("\(failed) fail")
+        exit(failed == 0 ? 0 : 1)
+    }
+
     let wma = fixtures.appendingPathComponent("wma-doi-duoi.mp3"), mp3 = fixtures.appendingPathComponent("that.mp3")
     delegate.application(NSApp, open: [wma])
     report("Double-click file trong Finder thì phát ngay", await until("playlist.length === 1 && player.mode === 'engine' && player.currentTime > 0.3"), await js(state) ?? "")

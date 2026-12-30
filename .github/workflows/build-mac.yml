@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/mac-build' }}   # không cắt ngang lúc đang phát hành
 
 jobs:
   chrome:
@@ -92,3 +92,47 @@ jobs:
         with:
           name: anh-app-${{ matrix.os }}
           path: anh-*.png
+
+  # Merge vào mac-build mà phiên bản trong Info.plist chưa phát hành thì đăng lên Releases; app của người dùng đọc từ đó
+  release:
+    needs: [chrome, webkit, install]
+    if: github.ref == 'refs/heads/mac-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: QnAudio-mac
+          path: out
+      - run: |
+          plist() { python3 -c "import plistlib; print(plistlib.load(open('macos/Info.plist', 'rb'))['$1'])"; }
+          version=$(plist CFBundleShortVersionString); shell=$(plist QnMinShell)
+          sha=$(sha256sum QnAudio.html | cut -d' ' -f1)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            gh release download "v$version" -p latest.json -O - | grep -q "$sha" ||
+              echo "::warning::QnAudio.html đã đổi nhưng v$version phát hành rồi: tăng phiên bản trong macos/Info.plist thì người dùng mới nhận được"
+            exit 0
+          fi
+          cp QnAudio.html out/
+          printf '{"version":"%s","shell":"%s","sha256":"%s"}\n' "$version" "$shell" "$sha" | tee out/latest.json
+          gh release create "v$version" out/* --target "$GITHUB_SHA" --title "QnAudio $version" --generate-notes
+
+  # App đời trước phải tự lên được bản vừa phát hành, tải thật từ GitHub
+  after-release:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/webkit/run.sh
+        env:
+          REAL_UPDATE: 1
