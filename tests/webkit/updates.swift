@@ -87,15 +87,20 @@ private func offered(_ version: String) -> String { "!$('update').hidden && $('u
     report("Bản từng hỏng, bấm Thử lại khi đã sửa thì dùng được", await until("window.MARK === '2.9.0'"), await js(banner) ?? "")
 
     // Bản tải về đang ở trên đĩa mà không chạy được. proven: trước đó từng chạy tốt trên máy này
-    for (name, proven, crash) in [("chua-tung-chay", false, false), ("tung-chay", true, false), ("chet-luc-mo", false, true)] {
+    for (name, proven) in [("chua-tung-chay", false), ("tung-chay", true), ("chet-luc-mo", false), ("dang-nap-do", false), ("dang-nap-do-2", true)] {
+        let crash = name == "chet-luc-mo"
         let dir = base.appendingPathComponent("\(name)/tai-ve")
         try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try! Data("<!DOCTYPE html><script>hỏng(</script>".utf8).write(to: dir.appendingPathComponent("2.9.0.html"))
+        try! Data("<!DOCTYPE html><script>\(crash ? "for (;;);" : "hỏng(")</script>".utf8).write(to: dir.appendingPathComponent("2.9.0.html"))
         if proven { try! Data().write(to: dir.appendingPathComponent("2.9.0.ok")) }
         _ = await js("window.OLD = true")
         delegate.updater = fakeUpdater(name)
         delegate.load()
-        if crash { delegate.webViewWebContentProcessDidTerminate(delegate.webView) }
+        if crash { kill(delegate.webView.value(forKey: "_webProcessIdentifier") as! pid_t, SIGKILL) }       // giết thật tiến trình của trang
+        if name.hasPrefix("dang-nap-do") {      // máy chậm: hết giờ chờ khi trang còn đang nạp. Gọi cùng một lúc thì WebKit bỏ lần sau, app thật không bao giờ như vậy
+            try? await Task.sleep(nanoseconds: 5_000_000)
+            delegate.updater.reject(); delegate.load()
+        }
         ok = await until("!window.OLD && typeof playIndex === 'function' && $('verText').textContent === '2.0.9'")
         let files = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
         report("Trang tải về không chạy (\(name)): về bản trong app\(proven ? ", không xoá bản từng chạy tốt" : "")",
