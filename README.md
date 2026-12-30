@@ -1,37 +1,53 @@
-# AikPlayer
+# QnAudio
 
 Trình phát nhạc/video để dạy và luyện nghe: lặp đoạn A-B, phát chậm mà giọng vẫn tự nhiên, chữ đọc
 được từ cuối lớp.
 
-Có **2 cách dùng**, tính năng như nhau vì cả hai chạy cùng một file [AikPlayer.html](AikPlayer.html):
+Có **2 cách dùng**, tính năng như nhau vì cả hai chạy cùng một file [QnAudio.html](QnAudio.html):
 
 | | Hợp với |
 |---|---|
 | **App macOS** (`.dmg`, chưa tới 1 MB) | Máy Mac, muốn double-click file nhạc là mở, hoặc gửi cho người khác |
-| **File `AikPlayer.html`** | Máy bất kỳ có Safari hoặc Chrome, kể cả Windows, không cài gì |
+| **File `QnAudio.html`** | Máy bất kỳ có Safari hoặc Chrome, kể cả Windows, không cài gì |
 
 ## Cách 1: app macOS
 
 Chạy trên Mac chip Apple và Mac Intel, macOS 12 trở lên. App không có chữ ký trả phí của Apple, nên
 **lần mở đầu tiên** macOS sẽ chặn và cần cho phép bằng tay:
 
-1. Mở file `.dmg`, kéo **AikPlayer** vào thư mục **Applications**.
-2. Mở AikPlayer. macOS báo không xác minh được app → nhấn **Done** (đừng nhấn *Move to Trash*).
+1. Tải file `.dmg` ở [bản mới nhất](https://github.com/ThienAn1307/QnAudio/releases/latest), mở ra, kéo **QnAudio** vào thư mục **Applications**.
+2. Mở QnAudio. macOS báo không xác minh được app → nhấn **Done** (đừng nhấn *Move to Trash*).
 3. Vào **System Settings → Privacy & Security**, kéo xuống mục Security, nhấn **Open Anyway**
-   cạnh dòng nhắc tới AikPlayer, rồi nhập mật khẩu máy.
+   cạnh dòng nhắc tới QnAudio, rồi nhập mật khẩu máy.
 4. Từ lần sau mở như app bình thường.
 
 Trên macOS 14 trở về trước có thể làm nhanh hơn: chuột phải vào app → **Open** → **Open**.
 
-Muốn mở nhạc bằng app: chuột phải vào file hoặc thư mục trong Finder → **Open With → AikPlayer**.
+Từng dùng bản tên cũ là **AikPlayer** thì cài QnAudio xong hãy kéo AikPlayer vào Thùng rác.
 
-### Tạo file `.dmg`
+Muốn mở nhạc bằng app: chuột phải vào file hoặc thư mục trong Finder → **Open With → QnAudio**.
 
-Mỗi lần đẩy code lên, workflow **Build macOS** tạo file `.dmg`, chạy test trong app trên máy Mac chip
-Apple lẫn Intel, rồi cài thử. Vào tab **Actions → Build macOS →** lần chạy mới nhất, tải mục
-**AikPlayer-mac** (file zip chứa `.dmg`). Có máy Mac thì chạy `macos/build.sh`, kết quả nằm trong `dist/`.
+### Cập nhật
 
-## Cách 2: mở file `AikPlayer.html`
+Mỗi lần mở, app hỏi GitHub xem có bản mới không. Có thì hiện một dòng dưới thanh tiêu đề; bấm **Cập nhật**
+là xong, không phải cài lại. Đang mở bài thì nhạc không bị ngắt: bản mới dùng từ lần mở app sau, hoặc
+bấm **Dùng ngay**. Kiểm tra bằng tay ở **Cài đặt → Kiểm tra cập nhật**. Bản mới bị lỗi thì app tự quay
+về bản trước.
+
+Cách này chỉ thay trang `QnAudio.html`. Khi chính vỏ app (`macos/*.swift`) có thay đổi mà trang cần đến,
+nút sẽ là **Tải bản mới** và phải cài lại từ `.dmg`.
+
+### Phát hành bản mới (cho người viết app)
+
+1. Tăng `CFBundleShortVersionString` và `CFBundleVersion` trong [macos/Info.plist](macos/Info.plist). Trang
+   cần tính năng mới của vỏ app thì đặt `QnMinShell` bằng phiên bản đó.
+2. Merge vào nhánh `mac-build`. Mọi test đạt thì workflow **Build macOS** tự đăng `.dmg`, `QnAudio.html` và
+   `latest.json` lên Releases, rồi cho một app đời trước cập nhật thật để kiểm tra.
+
+Đẩy lên nhánh khác thì chỉ build và test; file `.dmg` nằm trong mục **QnAudio-mac** của lần chạy đó ở tab
+**Actions**. Có máy Mac thì chạy `macos/build.sh`, kết quả nằm trong `dist/`.
+
+## Cách 2: mở file `QnAudio.html`
 
 Chép duy nhất file này sang máy cần dùng (AirDrop, USB, Google Drive…) rồi double-click. Safari hỏi
 “Upload” khi chọn thư mục thì cứ chọn **Upload**: file không được gửi đi đâu, mọi thứ chạy trong máy.
@@ -120,11 +136,15 @@ File MKV/HEVC có thể không phát được — đó là giới hạn của tr
 
 ## Riêng tư
 
-Mọi thứ chạy hoàn toàn trong máy bạn. Ứng dụng không kết nối mạng, không gửi file đi đâu,
-không thu thập dữ liệu. Chỉ có mức âm lượng, chế độ hết bài và lựa chọn “Giữ cao độ” được lưu lại trên máy.
+Bài nghe chỉ nằm trong máy bạn: không gửi file đi đâu, không thu thập dữ liệu. App macOS chỉ kết nối tới
+GitHub để hỏi và tải bản mới; file `QnAudio.html` mở bằng trình duyệt thì không kết nối mạng. Chỉ có mức âm lượng, chế độ hết bài và lựa chọn “Giữ cao độ” được lưu lại trên máy.
 
 ## Chạy test
 
 `node tests/run-chrome.mjs` (cần Chrome và Node.js 22 trở lên), và `tests/webkit/run.sh` trên máy Mac.
 
 Vỏ Electron cũ (`main.js`, `preload.js`, `package.json`) vẫn còn trong repo nhưng app macOS không dùng tới.
+
+## Giấy phép
+
+Mã nguồn mở theo [LGPL 2.1](LICENSE) hoặc mới hơn, vì bộ giải mã WMA viết lại từ FFmpeg vốn theo giấy phép này.
