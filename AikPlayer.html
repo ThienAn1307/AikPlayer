@@ -31,6 +31,10 @@
   .tbtn svg { width: 16px; height: 16px; }
   [aria-pressed=true] { color: var(--accent); }
 
+  /* Có bản mới: chiếm một dòng riêng để không che gì khi đang dạy */
+  #update { display: flex; align-items: center; gap: 8px; padding: 5px 8px 5px 14px; background: #322d18; border-bottom: 1px solid var(--line); flex: none; }
+  #updateText { flex: 1; min-width: 0; color: var(--accent); }
+
   /* ===== Màn hình chính: phải đọc được từ cuối lớp ===== */
   #display { flex: 1; min-height: 0; display: flex; position: relative; }
   #stage { flex: 1; min-width: 0; position: relative; background: var(--stage); overflow: hidden; }
@@ -168,6 +172,9 @@
     <button class="tbtn" id="tbFile" title="Mở một hoặc nhiều file (O)"><svg><use href="#i-file"/></svg>Mở file</button>
   </div>
 
+  <div id="update" role="status" hidden><span id="updateText"></span>
+    <button class="tbtn primary" id="updateGo">Cập nhật</button><button class="tbtn" id="updateLater">Để sau</button></div>
+
   <div id="display">
     <div id="stage">
       <video id="video" playsinline></video>
@@ -184,6 +191,7 @@
           <div class="cp-row"><span>Tua</span><button class="tbtn" id="skB30" data-need>Lùi 30 giây</button><button class="tbtn" id="skF30" data-need>Tới 30 giây</button></div>
           <div class="cp-row"><span>Cao độ</span><button class="tbtn" id="spPitch" aria-pressed="true">Giữ cao độ: BẬT</button></div>
           <div class="cp-row"><span>Âm thanh</span><span id="engineBadge">Chưa mở bài</span></div>
+          <div class="cp-row" id="verRow" hidden><span>Phiên bản</span><span id="verText"></span><button class="tbtn" id="verCheck">Kiểm tra cập nhật</button></div>
           <div class="cp-note">Giữ cao độ: giọng đọc vẫn tự nhiên khi phát chậm.<br>
             Phím tắt: <kbd>Space</kbd> phát/dừng · <kbd>←</kbd> <kbd>→</kbd> tua 5 giây · <kbd>[</kbd> <kbd>]</kbd> đặt A, B · <kbd>\</kbd> hủy lặp ·
             <kbd>X</kbd> <kbd>C</kbd> chậm/nhanh · <kbd>Z</kbd> về 1.0× · <kbd>B</kbd> <kbd>N</kbd> bài trước/sau · <kbd>F</kbd> toàn màn hình</div>
@@ -1625,6 +1633,28 @@ window.addEventListener('drop', async e => {
   else if (!files.length) osd('Chỉ nhận file nhạc, video hoặc thư mục', 3000);
 });
 
+/* ================== Cập nhật (chỉ trong app macOS) ================== */
+// Vỏ app (macos/Updater.swift) hỏi bản mới, tải và kiểm tra; trang chỉ hiện kết quả và gửi lại nút người dùng bấm
+function tell(message) { if (host) host.postMessage(message); }
+let updateAction = '';
+function updateInfo({ state, current, version }) {
+  if (current) { setText('verText', current); $('verRow').hidden = false; }
+  if (state === 'none') osd('Đang dùng bản mới nhất', 3000);
+  if (state === 'offline') osd('Không kiểm tra được bản mới. Hãy xem lại kết nối mạng.', 4000);
+  if (state === 'done' && !playlist.length) { tell('useNow'); return; }   // chưa mở bài nào thì nạp lại không mất gì
+  const [text, label, action] = {
+    available: [`Có bản mới ${version}`, 'Cập nhật', 'update'],
+    shell: [`Có bản mới ${version}. Bản này cần cài lại app.`, 'Tải bản mới', 'update'],
+    loading: [`Đang tải bản ${version}…`],
+    done: [`Đã tải xong bản ${version}, sẽ dùng từ lần mở app sau. Dùng ngay thì phải mở lại danh sách bài.`, 'Dùng ngay', 'useNow'],
+    error: [`Chưa tải được bản ${version}. Hãy xem lại kết nối mạng.`, 'Thử lại', 'update']
+  }[state] || [];
+  $('update').hidden = !text;
+  setText('updateText', text || ''); if (label) setText('updateGo', label);
+  $('updateGo').hidden = $('updateLater').hidden = !label;
+  updateAction = action;
+}
+
 /* ================== Bảng và nút ================== */
 const small = matchMedia('(max-width: 820px)');
 function togglePanel(id, on = !$(id).classList.contains('open')) {
@@ -1638,6 +1668,7 @@ const clicks = {
   btnBack5: () => seekBy(-5), btnFwd5: () => seekBy(5), skB30: () => seekBy(-30), skF30: () => seekBy(30), btnMute: toggleMute,
   spSlow: () => setRate(rate - RATE_STEP), spFast: () => setRate(rate + RATE_STEP), rateChip: () => setRate(1), spPitch: () => setPitch(!preservePitch),
   abSetA: setA, abSetB: setB, abUndo: () => clearAB(), btnList: () => togglePanel('plpanel'), btnCtl: () => togglePanel('cpanel'), btnFull: toggleFull,
+  updateGo: () => tell(updateAction), updateLater: () => updateInfo({ state: 'idle' }), verCheck: () => tell('checkUpdate'),
   btnMode: () => { const k = Object.keys(MODES); setMode(k[(k.indexOf(playMode) + 1) % k.length]); osd(MODES[playMode][1]); },
   btnShuffle: () => { shuffle = !shuffle; $('btnShuffle').setAttribute('aria-pressed', shuffle); osd(shuffle ? 'Chọn bài ngẫu nhiên' : 'Theo thứ tự danh sách'); }
 };
@@ -1686,6 +1717,7 @@ window.addEventListener('keydown', e => {
 setVolume(volume, false); setPitch(preservePitch, false); setRate(1, false); setMode(playMode);
 pushLoop(); updateBadge(); renderPlaylist();
 togglePanel('plpanel', !small.matches);
+tell('ready');        // vỏ app chờ tin này; bản tải về không báo được thì app tự quay lại bản cũ
 </script>
 </body>
 </html>

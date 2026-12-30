@@ -18,6 +18,15 @@ export const cases = {
     for (const [w, hgt] of SIZES) { await c.size(w, hgt); await c.load(); await c.play([h.mp3]); const r = await c.ev(reachable(MAIN)); if (r.length) bad.push([w, ...r]); }
     return !bad.length || bad;
   },
+  'Thanh báo bản mới không che nút nào ở 4 cỡ cửa sổ': async (c, h) => {
+    const bad = [];
+    for (const [w, hgt] of SIZES) {
+      await c.size(w, hgt); await c.load(); await c.play([h.mp3]);
+      await c.ev(`updateInfo({ state: 'done', current: '2.1.0', version: '2.10.10' })`);
+      const r = await c.ev(reachable([...MAIN, '#updateGo', '#updateLater', '#btCur'])); if (r.length || await c.ev(`$('update').hidden`)) bad.push([w, ...r]);
+    }
+    return !bad.length || bad;
+  },
   'Bảng Cài đặt và Playlist không che nút, không lọt ra ngoài': async c => {
     const bad = [];
     for (const [w, hgt] of SIZES) {
