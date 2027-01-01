@@ -47,7 +47,7 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   // Dùng chung một giao diện với bản chạy trực tiếp trên trình duyệt, để cả hai
   // đường đều có bộ xử lý âm thanh chất lượng cao và không bị lệch tính năng.
-  win.loadFile('AikPlayer.html');
+  win.loadFile('QnAudio.html');
   win.webContents.on('did-finish-load', () => {
     if (pendingOpenFile) {
       win.webContents.send('open-path', pendingOpenFile);

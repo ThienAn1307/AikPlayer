@@ -2,7 +2,7 @@ name: Build macOS
 
 on:
   push:
-    paths: ['AikPlayer.html', 'macos/**', 'build/**', 'tests/**', '.github/workflows/build-mac.yml']
+    paths: ['QnAudio.html', 'macos/**', 'build/**', 'tests/**', '.github/workflows/build-mac.yml']
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/mac-build' }}   # không cắt ngang lúc đang phát hành
 
 jobs:
   chrome:
@@ -31,7 +31,7 @@ jobs:
       - run: macos/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: AikPlayer-mac
+          name: QnAudio-mac
           path: dist/*.dmg
           if-no-files-found: error
           compression-level: 0
@@ -68,27 +68,74 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: AikPlayer-mac
+          name: QnAudio-mac
       - name: Cài app từ dmg
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/aik *.dmg
-          cp -R /tmp/aik/AikPlayer.app /Applications/
+          cp -R /tmp/aik/QnAudio.app /Applications/
           hdiutil detach /tmp/aik
-          codesign --verify --deep --strict --verbose=2 /Applications/AikPlayer.app
-          lipo /Applications/AikPlayer.app/Contents/MacOS/AikPlayer -verify_arch arm64 x86_64
-          du -sh /Applications/AikPlayer.app
+          codesign --verify --deep --strict --verbose=2 /Applications/QnAudio.app
+          lipo /Applications/QnAudio.app/Contents/MacOS/QnAudio -verify_arch arm64 x86_64
+          du -sh /Applications/QnAudio.app
       - name: Mở bài WMA bằng app
         run: |
-          open -a /Applications/AikPlayer.app tests/fixtures/wma-doi-duoi.mp3
+          open -a /Applications/QnAudio.app tests/fixtures/wma-doi-duoi.mp3
           sleep 6
           screencapture -x anh-app.png
           # Tên cửa sổ là tên bài; mở lỗi thì bắt đầu bằng "Lỗi:"
-          osascript -e 'tell application "System Events" to get name of window 1 of process "AikPlayer"' | tee ten.txt
+          osascript -e 'tell application "System Events" to get name of window 1 of process "QnAudio"' | tee ten.txt
           grep -q '^wma-doi-duoi.mp3' ten.txt
           sleep 4
-          pgrep -x AikPlayer
+          pgrep -x QnAudio
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: anh-app-${{ matrix.os }}
           path: anh-*.png
+
+  # Merge vào mac-build mà phiên bản trong Info.plist chưa phát hành thì đăng lên Releases; app của người dùng đọc từ đó
+  release:
+    needs: [chrome, webkit, install]
+    if: github.ref == 'refs/heads/mac-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: QnAudio-mac
+          path: out
+      - run: |
+          plist() { python3 -c "import plistlib; print(plistlib.load(open('macos/Info.plist', 'rb'))['$1'])"; }
+          version=$(plist CFBundleShortVersionString); shell=$(plist QnMinShell)
+          sha=$(sha256sum QnAudio.html | cut -d' ' -f1)
+          state=$(gh release view "v$version" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$state" = true ]; then gh release delete "v$version" --yes; fi     # lần trước bị ngắt giữa chừng, đăng lại từ đầu
+          if [ "$state" = false ]; then
+            git fetch -q --depth 1 origin tag "v$version"
+            git diff --quiet "v$version" HEAD -- QnAudio.html macos build && exit 0
+            echo "::error::App đã đổi nhưng v$version phát hành rồi, người dùng sẽ không nhận được. Hãy tăng phiên bản trong macos/Info.plist"
+            exit 1
+          fi
+          cp QnAudio.html out/
+          printf '{"version":"%s","shell":"%s","sha256":"%s"}\n' "$version" "$shell" "$sha" | tee out/latest.json
+          gh release create "v$version" out/* --target "$GITHUB_SHA" --title "QnAudio $version" --generate-notes
+
+  # App đời trước phải tự lên được bản vừa phát hành, tải thật từ GitHub
+  after-release:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/webkit/run.sh
+        env:
+          REAL_UPDATE: 1

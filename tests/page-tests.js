@@ -250,8 +250,44 @@ globalThis.runPageTests = async only => {
       b[at + 78] = 0x62; await open([new File([b], 'pro.wma')]); return /Pro/.test($('trackName').textContent) || $('trackName').textContent;
     },
     'Cảnh báo của bài cũ không dính sang bài mới': async () => { engine.warn = 'CŨ'; await open([wav('1.wav', 2)]); return !/CŨ/.test($('osd').textContent) || $('osd').textContent; },
+    'Mở bằng trình duyệt thì không nhắc gì về cập nhật': () => $('update').hidden && $('verRow').hidden === !host || [$('update').hidden, $('verRow').hidden, !!host],
+    'Có bản mới: báo đúng phiên bản, bấm Để sau thì ẩn': () => withShell(sent => {
+      updateInfo({ state: 'available', current: '2.1.0', version: '2.1.1' });
+      const shown = !$('update').hidden && /2\.1\.1/.test($('updateText').textContent) && /2\.1\.0/.test($('verText').textContent);
+      $('updateLater').click(); const hid = $('update').hidden;
+      updateInfo({ state: 'available', version: '2.1.1' }); $('updateGo').click();
+      return shown && hid && sent.join() === 'update' || [shown, hid, sent, $('updateText').textContent];
+    }),
+    'Bản cần cài lại app thì nút là Tải bản mới': () => withShell(sent => { updateInfo({ state: 'shell', version: '3.0.0' }); return $('updateGo').textContent === 'Tải bản mới' && !$('update').hidden || $('updateGo').textContent; }),
+    'Tải xong khi đang mở bài: nhạc vẫn chạy, không tự nạp lại': () => withShell(async sent => {
+      await open([wav('1.wav', 6)]); await until(() => player.currentTime > 0.2); const t = player.currentTime;
+      updateInfo({ state: 'loading', version: '2.1.1' }); const busy = $('updateGo').hidden && $('updateLater').hidden;
+      updateInfo({ state: 'done', version: '2.1.1' }); const none = !sent.length; await sleep(400);
+      const going = !player.paused && player.currentTime > t + 0.2; $('updateGo').click();
+      return busy && none && going && sent.join() === 'useNow' || [busy, none, going, sent, state()];
+    }),
+    'Tải xong đúng lúc đang chọn file: không tự nạp lại': () => withShell(sent => {
+      playlist = []; $('fileInput').click = () => {};      // hộp chọn file còn mở, chưa có bài nào
+      try { pick(false, false); updateInfo({ state: 'done', version: '2.1.1' }); } finally { delete $('fileInput').click; }
+      return !sent.includes('useNow') && !$('update').hidden && $('updateGo').textContent === 'Dùng ngay' || JSON.stringify([sent, $('updateText').textContent]);
+    }),
+    'Tải xong khi chưa mở bài: dùng bản mới luôn': () => withShell(async sent => {
+      touched = false;
+      const old = playlist; unload(); playlist = [];
+      try { updateInfo({ state: 'done', version: '2.1.1' }); return sent.join() === 'useNow' || sent; } finally { playlist = old; }
+    }),
+    'Tải lỗi thì cho thử lại': () => withShell(sent => { updateInfo({ state: 'error', version: '2.1.1', reason: 'Ổ đĩa đầy.' }); $('updateGo').click(); return /Ổ đĩa đầy/.test($('updateText').textContent) && /Thử lại/.test($('updateGo').textContent) && sent.join() === 'update' || [$('updateGo').textContent, sent]; }),
+    'Kiểm tra cập nhật bằng tay: có trả lời': () => withShell(sent => {
+      $('verCheck').click(); updateInfo({ state: 'checking' }); const busy = /Đang kiểm tra/.test($('osd').textContent); updateInfo({ state: 'none', current: '2.1.0' }); const newest = /mới nhất/.test($('osd').textContent) && $('update').hidden;
+      updateInfo({ state: 'failed', reason: 'Hãy xem lại kết nối mạng.' }); return busy && newest && /mạng/.test($('osd').textContent) && sent.join() === 'checkUpdate' || [newest, $('osd').textContent, sent];
+    }),
     'File đa phương tiện chưa hỗ trợ được nêu rõ, không lặng lẽ bỏ qua': async () => { await open([wav('1.wav', 2), new File(['x'], 'b.amr'), new File(['x'], 'c.wmv')], false); await playIndex(2); return playlist.length === 3 && /chưa hỗ trợ/.test(playlist[2].err) || [playlist.length, state()]; },
   });
+  // Giả làm vỏ app macOS: ghi lại những gì trang gửi ra
+  const withShell = async run => {
+    const old = tell, sent = []; tell = m => { sent.push(m); };
+    try { return await run(sent); } finally { tell = old; updateInfo({ state: 'idle' }); if (!host) $('verRow').hidden = true; }
+  };
   const playIndexWith = files => { setPlaylist(files); return until(() => !loading); };
   const res = [];
   for (const [name, fn] of Object.entries(T)) {

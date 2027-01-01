@@ -1,4 +1,4 @@
-// Vỏ macOS cho AikPlayer.html: một cửa sổ WKWebView, menu, và mở file từ Finder.
+// Vỏ macOS cho QnAudio.html: một cửa sổ WKWebView, menu, và mở file từ Finder.
 // Toàn bộ phần phát nhạc nằm trong trang HTML.
 import AppKit
 import WebKit
@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var waiting: [URL] = []        // mở từ Finder trước khi trang tải xong
     private var handOver: [URL]?           // trao cho ô chọn file của trang mà không hiện hộp thoại
     private var titleWatch: NSKeyValueObservation?
+    lazy var updater = Updater()
+    var checked = false                    // mỗi lần mở app chỉ tự hỏi bản mới một lần
+    private var watchdog: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let config = WKWebViewConfiguration()
@@ -22,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "AikPlayer"
+        window.title = "QnAudio"
         window.backgroundColor = NSColor(white: 0.1, alpha: 1)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentMinSize = NSSize(width: 480, height: 340)
@@ -40,13 +43,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func load() {
-        guard let page = Bundle.main.url(forResource: "AikPlayer", withExtension: "html") else {
-            fatalError("Thiếu AikPlayer.html trong app")
-        }
+    func load() {
+        let page = updater.page()
         ready = false
+        expectReady(within: 30)        // máy cũ vừa bật có thể mất hơn 10 giây
         webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
+
+    // Trang tải về mà không báo "ready" thì là bản hỏng: quay lại bản trước, người dùng không phải làm gì
+    private func expectReady(within seconds: TimeInterval) {
+        watchdog?.invalidate()
+        watchdog = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, !self.ready else { return }
+                if self.updater.usesDownload { self.updater.reject(); self.load() } else { self.pageFailed() }
+            }
+        }
+    }
+
+    // Cả trang trong app cũng không chạy: nói rõ và chỉ chỗ lấy bản khác, đừng để nút bấm không phản hồi
+    private func pageFailed() {
+        let alert = NSAlert()
+        alert.messageText = "QnAudio không khởi động được trên máy này"
+        alert.informativeText = "Hãy thử tải bản khác, hoặc cập nhật macOS."
+        alert.addButton(withTitle: "Mở trang tải")
+        alert.addButton(withTitle: "Đóng")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(Updater.site) } }
+    }
+
+    private func pageReady() {
+        watchdog?.invalidate()
+        ready = true
+        updater.accept()
+        updater.report = { [weak self] in self?.show($0, $1, $2) }
+        show("idle")
+        openWaiting()
+        if !checked { checked = true; Task { await updater.check(byHand: false) } }
+    }
+
+    private func show(_ state: String, _ version: String? = nil, _ reason: String? = nil) {
+        let info = ["state": state, "current": updater.running, "version": version ?? "", "reason": reason ?? ""]
+        webView.callAsyncJavaScript("updateInfo(info)", arguments: ["info": info], in: nil, in: .page, completionHandler: nil)
+    }
+
+    @objc func checkUpdate() { Task { await updater.check(byHand: true) } }
+    @objc func about() { NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: updater.running, .version: ""]) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -89,24 +130,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     // MARK: Trang web
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        ready = true
-        openWaiting()
+        if !ready { expectReady(within: 2) }       // script đã chạy hết mà chưa báo thì khỏi chờ đủ 30 giây
     }
 
-    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
-    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { NSApp.presentError(error) }
+    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
+    func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(error) }
+    private func loadFailed(_ error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { NSApp.presentError(error) }     // bị lần nạp sau thay thế thì không phải lỗi
+    }
 
     // Trang chết (hết bộ nhớ) thì nạp lại, không để cửa sổ trắng
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        let broken = !ready && updater.usesDownload        // chết ngay lúc khởi động: do bản tải về, không phải do file lớn
+        if broken { updater.reject() }
         load()
+        if broken { return }
         let alert = NSAlert()
-        alert.messageText = "AikPlayer vừa phải tải lại"
+        alert.messageText = "QnAudio vừa phải tải lại"
         alert.informativeText = "Có thể máy hết bộ nhớ khi mở một file quá lớn. Hãy mở lại danh sách bài."
         alert.beginSheetModal(for: window)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         switch message.body as? String {
+        case "ready": pageReady()
+        case "checkUpdate": checkUpdate()
+        case "update": Task { await updater.update() }
+        case "useNow": load()
         case "fullscreen": window.toggleFullScreen(nil)
         case "exitFullscreen": if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         default: break
@@ -129,11 +179,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             item.keyEquivalentModifierMask = mask
             return item
         }
-        _ = menu("AikPlayer", [
-            item("Giới thiệu AikPlayer", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
-            item("Ẩn AikPlayer", #selector(NSApplication.hide(_:)), "h"),
+        _ = menu("QnAudio", [
+            item("Giới thiệu QnAudio", #selector(about)),
+            item("Kiểm tra cập nhật…", #selector(checkUpdate)), .separator(),
+            item("Ẩn QnAudio", #selector(NSApplication.hide(_:)), "h"),
             item("Ẩn các app khác", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
-            .separator(), item("Thoát AikPlayer", #selector(NSApplication.terminate(_:)), "q")
+            .separator(), item("Thoát QnAudio", #selector(NSApplication.terminate(_:)), "q")
         ])
         _ = menu("Tệp", [
             item("Mở thư mục…", #selector(openFolder), "o", [.command, .shift]), item("Mở file…", #selector(openFiles), "o"),

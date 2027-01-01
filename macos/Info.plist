@@ -2,14 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>au.wealthx.aikplayer</string>
-  <key>CFBundleName</key><string>AikPlayer</string>
-  <key>CFBundleExecutable</key><string>AikPlayer</string>
-  <key>CFBundleIconFile</key><string>AikPlayer</string>
+  <key>CFBundleIdentifier</key><string>io.github.thienan1307.qnaudio</string>
+  <key>CFBundleName</key><string>QnAudio</string>
+  <key>CFBundleExecutable</key><string>QnAudio</string>
+  <key>CFBundleIconFile</key><string>QnAudio</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>2.0.2</string>
-  <key>CFBundleVersion</key><string>2.0.2</string>
+  <key>CFBundleShortVersionString</key><string>2.1.0</string>
+  <key>CFBundleVersion</key><string>2.1.0</string>
+  <!-- Vỏ app thấp nhất chạy được trang QnAudio.html này. Trang cần tính năng mới của vỏ thì tăng lên bằng phiên bản đó -->
+  <key>QnMinShell</key><string>2.0.0</string>
   <key>CFBundleDevelopmentRegion</key><string>vi</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.education</string>

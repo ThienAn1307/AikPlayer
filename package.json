@@ -1,11 +1,12 @@
 {
-  "name": "aikplayer",
-  "productName": "AikPlayer",
+  "name": "qnaudio",
+  "productName": "QnAudio",
   "version": "1.0.0",
   "description": "PotPlayer-style media player for macOS (and Windows/Linux)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node tests/run-chrome.mjs",
     "dist:mac": "electron-builder --mac --universal --publish never",
     "dist:win": "electron-builder --win"
   },
@@ -14,8 +15,8 @@
     "electron-builder": "^25.0.0"
   },
   "build": {
-    "appId": "au.wealthx.aikplayer",
-    "productName": "AikPlayer",
+    "appId": "io.github.thienan1307.qnaudio",
+    "productName": "QnAudio",
     "mac": {
       "category": "public.app-category.music",
       "target": [
@@ -32,12 +33,12 @@
     "files": [
       "main.js",
       "preload.js",
-      "AikPlayer.html"
+      "QnAudio.html"
     ],
     "dmg": {
-      "title": "AikPlayer"
+      "title": "QnAudio"
     },
-    "artifactName": "AikPlayer-${version}-${arch}.${ext}",
+    "artifactName": "QnAudio-${version}-${arch}.${ext}",
     "afterPack": "scripts/adhoc-sign.js"
   },
   "private": true
