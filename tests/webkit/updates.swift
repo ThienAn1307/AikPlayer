@@ -104,7 +104,7 @@ private func offered(_ version: String) -> String { "!$('update').hidden && $('u
         ok = await until("!window.OLD && typeof playIndex === 'function' && $('verText').textContent === '2.0.9'")
         let files = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
         report("Trang tải về không chạy (\(name)): về bản trong app\(proven ? ", không xoá bản từng chạy tốt" : "")",
-               ok && files == (proven ? ["2.9.0.html", "2.9.0.ok"] : ["2.9.0.bad"]) && delegate.window.attachedSheet == nil, files)
+               ok && files == (proven ? ["2.9.0.html", "2.9.0.ok"] : ["2.9.0.bad"]) && delegate.window.attachedSheet == nil && NSApp.modalWindow == nil, files)
     }
 
     for (app, version, shell, want) in [("2.9.0", "2.10.0", "2.0.0", "Cập nhật"), ("2.10.0", "2.9.0", "2.0.0", ""), ("2.9.0", "2.9.0", "2.0.0", ""), ("2.9.0", "3.0.0", "3.0.0", "Tải bản mới")] {
